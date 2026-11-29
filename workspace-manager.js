@@ -93,26 +93,31 @@ function openCreate(returnTo){
 }
 
 async function chooseWorkspace(){
- const archived=await core.workspaces.ensureLegacyArchive();
+ await core.workspaces.ensureLegacyArchive();
  const workspaces=await core.workspaces.list();
  const last=core.storage.localGet(recentKey);
  return workspaces.find(ws=>ws.id===last)
   ||workspaces.find(ws=>!ws.legacyArchive)
-  ||archived
-  ||core.workspaces.ensure('default-workspace',{name:'我的工作区'});
+  ||workspaces[0]
+  ||await core.workspaces.ensure('default-workspace',{name:'我的工作区'})
+  ||core.workspaces.create({name:'我的工作区'});
 }
 async function resolve(){
  const id=core.storage.workspaceId();
- const workspace=id
-  ?await core.workspaces.ensure(id,{name:'未命名工作区',grade:'待指定'})
-  :await chooseWorkspace();
+ const requested=id?await core.workspaces.ensure(id,{name:'未命名工作区',grade:'待指定'}):null;
+ const workspace=requested||await chooseWorkspace();
  await core.storage.setWorkspace(workspace.id);
- if(!await core.storage.acquireLease()){
-  showDuplicate(workspace);
-  // Navigation or reload starts initialization again after the user resolves the conflict.
+ const acquired=await core.storage.acquireLease();
+ if(!await core.workspaces.get(workspace.id)){
+  if(acquired)core.storage.releaseLease();
+  root.location.replace(withoutWorkspace());
   return null;
  }
- if(!id)root.history.replaceState(null,'',core.workspaces.urlFor(workspace.id));
+ if(!acquired){
+  showDuplicate(workspace);
+  return null;
+ }
+ if(id!==workspace.id)root.history.replaceState(null,'',core.workspaces.urlFor(workspace.id));
  core.storage.localSet(recentKey,workspace.id);
  mountHeader(workspace);
  return workspace;
@@ -162,13 +167,7 @@ async function openPicker({manage=false,blocked=null}={}){
       openPicker({manage:true});
      }catch(error){root.alert(error.message);}
     }));
-    if(!current)row.append(button('删除',async()=>{
-     if(!root.confirm('删除“'+workspace.name+'”及其中的成绩、试卷和座位记录？此操作不可撤销。'))return;
-     try{
-      await core.workspaces.remove(workspace.id);
-      openPicker({manage:true});
-     }catch(error){root.alert(error.message);}
-    }));
+    row.append(button('移除',()=>openRemove(workspace,current),'workspace-remove'));
    }
    list.append(row);
   }
@@ -180,6 +179,37 @@ async function openPicker({manage=false,blocked=null}={}){
    ...(!blocked?[button('管理工作区',()=>openPicker({manage:true}))]:[]),
    button('新建年级工作区',()=>openCreate(back),'primary'));
  }catch(error){root.alert(error.message);}
+}
+function withoutWorkspace(){
+ const url=new URL(root.location.href);
+ url.searchParams.delete('workspace');
+ return url.href;
+}
+function openRemove(workspace,current){
+ const back=()=>openPicker({manage:true});
+ const panel=openDialog('移除工作区');
+ const status=el('p','workspace-lock-note');
+ status.setAttribute('role','status');
+ const description='移除“'+workspace.name+'”会永久删除这个工作区里的成绩、试卷、复核和座位记录。';
+ panel.append(el('p','',description+(current?' 完成后会退出当前工作区。':'')),status);
+ const cancel=button('取消',back);
+ const remove=button('确认移除',async()=>{
+  cancel.disabled=remove.disabled=true;
+  panel.oncancel=event=>event.preventDefault();
+  status.textContent='正在移除…';
+  try{
+   await core.workspaces.remove(workspace.id,{onBlocked:()=>{status.textContent='等待其他页面释放工作区，请关闭仍在访问该工作区的页面。';}});
+   if(current){root.location.replace(withoutWorkspace());return;}
+   await back();
+  }catch(error){
+   status.textContent=error.message;
+   panel.oncancel=event=>{event.preventDefault();back();};
+   cancel.disabled=remove.disabled=false;
+  }
+ },'workspace-remove');
+ panel.oncancel=event=>{event.preventDefault();back();};
+ footer(panel,cancel,remove);
+ cancel.focus();
 }
 function mountHeader(workspace){
  const row=document.getElementById('scoreToolsRow');
@@ -206,5 +236,6 @@ function requestWorkspaceMeta(defaults){
   },'primary'));
  });
 }
+root.addEventListener('pageshow',event=>{if(event.persisted)root.location.reload();});
 root.WorkspaceUI={resolve,requestWorkspaceMeta};
 })(window);

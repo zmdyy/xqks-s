@@ -84,7 +84,7 @@
     })();
     let writeQueue = Promise.resolve();
     let switchingWorkspace = false;
-    let leaseWorkspaceId = null, leaseMode = null, leaseRelease = null, leaseTimer = null, leaseKey = null;
+    let activeLease = null, leaseWorkspaceId = null, removingCurrent = false;
     const leaseOwner = 'tab_' + (root.crypto && root.crypto.randomUUID ? root.crypto.randomUUID() : Date.now() + '_' + Math.random().toString(16).slice(2));
     function validWorkspaceId(id) {
         const value = text(id);
@@ -143,33 +143,61 @@
             tx.onabort = tx.onerror = () => reject(tx.error || request.error || new Error('浏览器存储操作失败'));
         });
     }
-    function releaseLease() {
-        if (leaseMode === 'web' && leaseRelease) {
-            try { leaseRelease(); } catch (_) {}
-        } else if (leaseMode === 'local') {
-            if (leaseTimer) root.clearInterval(leaseTimer);
-            leaseTimer = null;
+    async function requestWorkspaceLease(id) {
+        if (root.navigator?.locks?.request) {
+            let resolveAcquired, release;
+            const acquired = new Promise(resolve => { resolveAcquired = resolve; });
+            const hold = new Promise(resolve => { release = resolve; });
             try {
-                const record = JSON.parse(root.localStorage.getItem(leaseKey) || 'null');
-                if (record && record.owner === leaseOwner) root.localStorage.removeItem(leaseKey);
+                root.navigator.locks.request('xqks-workspace:' + id, {mode:'exclusive', ifAvailable:true}, lock => {
+                    resolveAcquired(lock ? {release, valid:() => true} : null);
+                    if (lock) return hold;
+                }).catch(() => resolveAcquired(undefined));
+                const lease = await acquired;
+                if (lease !== undefined) return lease;
             } catch (_) {}
         }
-        leaseWorkspaceId = null; leaseMode = null; leaseRelease = null; leaseKey = null;
+        const key = 'xqks:workspace-lock:' + id;
+        const read = () => JSON.parse(root.localStorage.getItem(key) || 'null');
+        const write = () => root.localStorage.setItem(key, JSON.stringify({owner:leaseOwner, expiresAt:Date.now()+120000}));
+        const valid = () => {
+            const record = read();
+            return record?.owner === leaseOwner && Number.isFinite(record.expiresAt) && record.expiresAt > Date.now();
+        };
+        try {
+            if (read()?.expiresAt > Date.now()) return null;
+            write();
+            if (!valid()) return null;
+            const timer = root.setInterval(() => {
+                try { if (valid()) { write(); return; } } catch (_) {}
+                root.clearInterval(timer);
+            }, 20000);
+            return {valid, release() {
+                root.clearInterval(timer);
+                try { if (read()?.owner === leaseOwner) root.localStorage.removeItem(key); } catch (_) {}
+            }};
+        } catch (_) {
+            throw new Error('浏览器无法提供可靠的工作区编辑锁。请通过 localhost 或 HTTPS 打开，并允许本站使用本地存储');
+        }
+    }
+    function releaseLease() {
+        activeLease?.release();
+        activeLease = null;
+        leaseWorkspaceId = null;
     }
     function assertLeaseHeld() {
-        if (!activeWorkspaceId || leaseWorkspaceId !== activeWorkspaceId || !leaseMode) throw new Error('当前工作区未取得有效编辑锁，请刷新页面或重新进入工作区后再保存');
-        if (leaseMode === 'local') {
-            let record;
-            try { record = JSON.parse(root.localStorage.getItem(leaseKey) || 'null'); }
-            catch (_) { releaseLease(); throw new Error('无法验证工作区编辑锁，请允许浏览器使用本站存储后重试'); }
-            if (!record || record.owner !== leaseOwner || !Number.isFinite(record.expiresAt) || record.expiresAt <= Date.now()) {
-                releaseLease();
-                throw new Error('工作区编辑锁已失效，可能已有其他页面接管。请刷新页面后重新进入工作区');
-            }
+        if (!activeWorkspaceId || leaseWorkspaceId !== activeWorkspaceId || !activeLease) throw new Error('当前工作区未取得有效编辑锁，请刷新页面或重新进入工作区后再保存');
+        let valid;
+        try { valid = activeLease.valid(); }
+        catch (_) { releaseLease(); throw new Error('无法验证工作区编辑锁，请允许浏览器使用本站存储后重试'); }
+        if (!valid) {
+            releaseLease();
+            throw new Error('工作区编辑锁已失效，可能已有其他页面接管。请刷新页面后重新进入工作区');
         }
         return true;
     }
     function assertLease() {
+        if (removingCurrent) throw new Error('正在移除工作区');
         if (switchingWorkspace) throw new Error('正在切换工作区，请稍后再保存');
         return assertLeaseHeld();
     }
@@ -177,54 +205,17 @@
         if (!activeWorkspaceId) throw new Error('请先选择工作区');
         if (leaseWorkspaceId === activeWorkspaceId) return true;
         releaseLease();
-        const id = activeWorkspaceId;
-        if (root.navigator && root.navigator.locks && typeof root.navigator.locks.request === 'function') {
-            let resolveAcquired, releaseHold;
-            const acquired = new Promise(resolve => { resolveAcquired = resolve; });
-            const hold = new Promise(resolve => { releaseHold = resolve; });
-            let settled = false;
-            try {
-                const request = root.navigator.locks.request('xqks-workspace:' + id, {mode:'exclusive', ifAvailable:true}, lock => {
-                    if (!lock) { if (!settled) { settled = true; resolveAcquired(false); } return; }
-                    leaseRelease = releaseHold;
-                    leaseMode = 'web';
-                    leaseWorkspaceId = id;
-                    if (!settled) { settled = true; resolveAcquired(true); }
-                    return hold;
-                });
-                request.catch(() => { if (!settled) { settled = true; resolveAcquired(null); } });
-                const result = await acquired;
-                if (result !== null) return result;
-                leaseRelease = null; leaseMode = null; leaseWorkspaceId = null;
-            } catch (_) {}
-        }
-        const key = 'xqks:workspace-lock:' + id;
-        const now = Date.now();
-        try {
-            const existing = JSON.parse(root.localStorage.getItem(key) || 'null');
-            if (existing && existing.expiresAt > now && existing.owner !== leaseOwner) return false;
-            const record = {owner:leaseOwner, expiresAt:now + 120000};
-            root.localStorage.setItem(key, JSON.stringify(record));
-            const check = JSON.parse(root.localStorage.getItem(key) || 'null');
-            if (!check || check.owner !== leaseOwner) return false;
-            leaseMode = 'local'; leaseWorkspaceId = id; leaseKey = key;
-            leaseTimer = root.setInterval(() => {
-                try {
-                    const current = JSON.parse(root.localStorage.getItem(key) || 'null');
-                    if (!current || current.owner !== leaseOwner) { releaseLease(); return; }
-                    root.localStorage.setItem(key, JSON.stringify({owner:leaseOwner, expiresAt:Date.now()+120000}));
-                } catch (_) { releaseLease(); }
-            }, 20000);
-            return true;
-        } catch (_) {
-            // Fail closed: without Web Locks or readable localStorage we cannot prevent
-            // a second tab from editing this same workspace safely.
-            releaseLease();
-            throw new Error('浏览器无法提供可靠的工作区编辑锁。请通过 localhost 或 HTTPS 打开，并允许本站使用本地存储');
-        }
+        const id = activeWorkspaceId, lease = await requestWorkspaceLease(id);
+        if (!lease) return false;
+        activeLease = lease;
+        leaseWorkspaceId = id;
+        return true;
     }
     const storage = {
-        read(key) { return transaction('readonly', key); },
+        read(key) {
+            if (removingCurrent) return Promise.reject(new Error('正在移除工作区'));
+            return transaction('readonly', key);
+        },
         write(key, value) {
             assertLease();
             const snapshot = clone(value);
@@ -315,7 +306,7 @@
             const list = store.getAll();
             list.onsuccess = () => {
                 if (!meta.restoredFromWorkspaceId && !meta.restoredFromBackup && year && gradeName &&
-                    (list.result || []).some(item => item.academicYear === year && item.grade === gradeName)) {
+                    (list.result || []).some(item => !item.removed && item.academicYear === year && item.grade === gradeName)) {
                     duplicate = true;
                     tx.abort();
                     return;
@@ -330,37 +321,84 @@
         });
         return record;
     }
-    async function getWorkspace(id) {
+    async function getWorkspaceRecord(id) {
         if (!id) return null;
         return (await registryRequest('readonly', store => store.get(validWorkspaceId(id)))) || null;
     }
+    async function getWorkspace(id) {
+        const record = await getWorkspaceRecord(id);
+        return record?.removed ? null : record;
+    }
     async function listWorkspaces() {
         const list = await registryRequest('readonly', store => store.getAll());
-        return (list || []).sort((a,b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)));
+        return (list || []).filter(item => !item.removed).sort((a,b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)));
     }
     async function updateWorkspace(id, patch) {
-        const current = await getWorkspace(id);
-        if (!current) throw new Error('工作区不存在');
-        const next = Object.assign({}, current, patch || {}, {id:current.id, updatedAt:new Date().toISOString()});
-        await registryRequest('readwrite', store => store.put(next));
-        return next;
+        let updated;
+        const value = validWorkspaceId(id);
+        await registryRequest('readwrite', store => {
+            const request = store.get(value);
+            request.onsuccess = () => {
+                const current = request.result;
+                if (!current || current.removed) return;
+                updated = Object.assign({}, current, patch || {}, {id:value, updatedAt:new Date().toISOString()});
+                store.put(updated);
+            };
+            return request;
+        });
+        if (!updated) throw new Error('工作区不存在');
+        return updated;
     }
-    function deleteDatabase(name) {
+    function deleteDatabase(name, onBlocked) {
         return new Promise((resolve, reject) => {
             const req = root.indexedDB.deleteDatabase(name);
-            req.onsuccess = () => resolve(true);
-            req.onerror = () => reject(req.error || new Error('删除工作区数据库失败'));
-            req.onblocked = () => reject(new Error('工作区仍在其他页面使用，请先关闭相关页面再删除'));
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error || new Error('移除工作区数据库失败'));
+            if (onBlocked) req.onblocked = onBlocked;
         });
     }
-    async function removeWorkspace(id) {
-        const value = validWorkspaceId(id);
-        if (value === activeWorkspaceId) throw new Error('不能删除当前正在使用的工作区，请先切换到其他工作区');
-        await deleteDatabase(databaseNameFor(value));
-        const prefix = 'xqks:' + value + ':';
-        try { for (let i = root.localStorage.length - 1; i >= 0; i--) { const key = root.localStorage.key(i); if (key && key.startsWith(prefix)) root.localStorage.removeItem(key); } } catch (_) {}
-        await registryRequest('readwrite', store => store.delete(value));
-        return true;
+    async function removeWorkspace(id, {onBlocked} = {}) {
+        const value = validWorkspaceId(id), current = value === activeWorkspaceId;
+        if (current) assertLease();
+        // Hold the same edit lock as the dashboard until removal finishes.
+        const lease = current ? activeLease : await requestWorkspaceLease(value);
+        if (!lease) throw new Error('此工作区正在另一标签页使用，请关闭该页面后再移除。');
+        if (current) removingCurrent = true;
+        try {
+            if (current) {
+                await writeQueue.catch(() => {});
+                if (databasePromise) await databasePromise.catch(() => {});
+                if (databaseHandle) databaseHandle.close();
+                databasePromise = null; databasePromiseName = null; databaseHandle = null;
+                assertLeaseHeld();
+            }
+            const record = await getWorkspaceRecord(value);
+            // Remember the removed ID so old links and legacy migration cannot recreate it.
+            if (record && !record.removed) await registryRequest('readwrite', store => store.put({id:value, removed:true}));
+            try {
+                await deleteDatabase(databaseNameFor(value), onBlocked);
+            } catch (error) {
+                if (record && !record.removed) await registryRequest('readwrite', store => store.put(record));
+                throw error;
+            }
+            const prefix = storage.namespacePrefix(value);
+            try {
+                for (let i = root.localStorage.length - 1; i >= 0; i--) {
+                    const key = root.localStorage.key(i);
+                    if (key?.startsWith(prefix)) root.localStorage.removeItem(key);
+                }
+            } catch (_) {}
+            if (value === 'legacy-archive') legacyArchivePromise = null;
+            if (current) {
+                activeWorkspaceId = null;
+                writeQueue = Promise.resolve();
+                releaseLease();
+            }
+            return true;
+        } finally {
+            if (current) removingCurrent = false;
+            else lease.release();
+        }
     }
     function openExistingLegacyDatabase() {
         return new Promise(resolve => {
@@ -375,8 +413,9 @@
         });
     }
     async function migrateLegacyArchive() {
-        const existing = await getWorkspace('legacy-archive');
-        if (existing && existing.legacyArchiveReady) return existing;
+        const existing = await getWorkspaceRecord('legacy-archive');
+        if (existing?.removed) return null;
+        if (existing?.legacyArchiveReady) return existing;
         const oldDb = await openExistingLegacyDatabase();
         if (!oldDb) return existing || null;
         try {
@@ -435,10 +474,14 @@
         update: updateWorkspace,
         remove: removeWorkspace,
         async ensure(id, meta) {
-            const found = await getWorkspace(id);
-            if (found) return found;
+            const found = await getWorkspaceRecord(id);
+            if (found) return found.removed ? null : found;
             try { return await createWorkspace(Object.assign({}, meta || {}, {id})); }
-            catch (error) { const raced = await getWorkspace(id); if (raced) return raced; throw error; }
+            catch (error) {
+                const raced = await getWorkspaceRecord(id);
+                if (raced) return raced.removed ? null : raced;
+                throw error;
+            }
         },
         ensureLegacyArchive
     };

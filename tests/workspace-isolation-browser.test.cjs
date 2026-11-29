@@ -60,6 +60,70 @@ const root=path.resolve(__dirname,'..');
   assert.match(await second.locator('.workspace-lock-note').textContent(),/另一标签页/);
   assert.equal(await second.locator('#mainImportBtn').isDisabled(),true);
   await lockContext.close();
+  const removalContext=await browser.newContext(),active=await removalContext.newPage(),inUse=await removalContext.newPage();
+  const workUrl=new URL(base);
+  workUrl.searchParams.set('workspace','removal-current');
+  const otherUrl=new URL(base);
+  otherUrl.searchParams.set('workspace','removal-other');
+  await active.goto(workUrl.href);
+  await active.locator('#workspacePicker').waitFor();
+  const ids=async tab=>tab.evaluate(()=>DataPool.batches.map(batch=>batch.id));
+  const seed=(tab,id,name)=>tab.evaluate(async ({id,name})=>{
+   await dataStartupPromise;
+   await AppCore.workspaces.update(id,{name});
+   DataPool.batches=[{id,label:name,combinedStudentData:[],allSubjectHeaders:[]}];
+   await persistBatches();
+   AppCore.storage.workspaceLocalSet('seating_removal_fixture',id);
+  },{id,name});
+  await seed(active,'removal-current','待移除工作区');
+  await inUse.goto(otherUrl.href);
+  await inUse.locator('#workspacePicker').waitFor();
+  await seed(inUse,'removal-other','保留工作区');
+  const manage=async()=>{
+   await active.locator('#workspacePicker').click();
+   await active.getByRole('button',{name:'管理工作区',exact:true}).click();
+  };
+  const remove=async name=>{
+   await active.locator('.workspace-row').filter({hasText:name}).getByRole('button',{name:'移除',exact:true}).click();
+  };
+  await manage();
+  await remove('保留工作区');
+  await active.getByRole('button',{name:'确认移除'}).click();
+  await active.getByRole('status').filter({hasText:'另一标签页'}).waitFor();
+  assert.deepEqual(await ids(inUse),['removal-other']);
+  await active.getByRole('button',{name:'取消',exact:true}).click();
+  await remove('待移除工作区');
+  await active.getByRole('button',{name:'取消',exact:true}).click();
+  assert.deepEqual(await ids(active),['removal-current']);
+  await inUse.close();
+  await remove('待移除工作区');
+  await Promise.all([active.waitForURL(otherUrl.href),active.getByRole('button',{name:'确认移除'}).click()]);
+  await active.locator('#workspacePicker').waitFor();
+  assert.deepEqual(await ids(active),['removal-other']);
+  assert.deepEqual(await active.evaluate(async()=>{
+   const deleted='removal-current', kept='removal-other';
+   const dbs=await indexedDB.databases();
+   return [await AppCore.workspaces.get(deleted),dbs.some(db=>db.name===AppCore.storage.databaseName(deleted)),
+    localStorage.getItem(AppCore.storage.namespacePrefix(deleted)+'seating_removal_fixture'),
+    localStorage.getItem(AppCore.storage.namespacePrefix(kept)+'seating_removal_fixture')];
+  }),[null,false,null,'removal-other']);
+  await active.goto(workUrl.href);
+  await active.locator('#workspacePicker').waitFor();
+  assert.equal(new URL(active.url()).searchParams.get('workspace'),'removal-other');
+  await manage();
+  await remove('保留工作区');
+  await Promise.all([active.waitForURL(url=>url.searchParams.get('workspace')==='default-workspace'),active.getByRole('button',{name:'确认移除'}).click()]);
+  await active.locator('#workspacePicker').waitFor();
+  assert.equal(await active.locator('#workspacePicker').innerText(),'我的工作区');
+  assert.deepEqual(await ids(active),[]);
+  await manage();
+  await remove('我的工作区');
+  await Promise.all([active.waitForURL(url=>url.searchParams.get('workspace')?.startsWith('ws_')),active.getByRole('button',{name:'确认移除'}).click()]);
+  await active.locator('#workspacePicker').waitFor();
+  assert.equal(await active.locator('#workspacePicker').innerText(),'我的工作区');
+  assert.deepEqual(await ids(active),[]);
+  await removalContext.close();
+  console.log('PASS: remove current and last workspace, cancel, guard active tabs, preserve other data and handle old links');
   console.log('PASS browser workspace isolation: parallel grades, reload persistence and duplicate-editor guard');
  }finally{await browser.close().catch(()=>{});server.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

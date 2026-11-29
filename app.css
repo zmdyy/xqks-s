@@ -59,6 +59,8 @@
         .workspace-row-label small { display: block; margin-top: 2px; color: var(--text-tertiary); }
         .workspace-current-badge, .workspace-enter-label { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
         .workspace-dialog .workspace-choice { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; border: 0; }
+        .workspace-dialog .workspace-remove { color: var(--danger); border-color: currentColor; }
+        .workspace-dialog .workspace-remove:hover:not(:disabled) { background: #fef2f2; }
         .workspace-dialog .primary { color: #fff; background: var(--primary); border-color: var(--primary); }
         .workspace-dialog .primary:hover { background: var(--primary-light); }
         .workspace-dialog-footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
