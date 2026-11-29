@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 const {indexedDB}=require('fake-indexeddb');
 global.indexedDB=indexedDB;
+Object.defineProperty(global,'navigator',{configurable:true,value:{}});
 global.localStorage={_data:new Map(),getItem(k){return this._data.has(k)?this._data.get(k):null;},setItem(k,v){this._data.set(k,String(v));},removeItem(k){this._data.delete(k);}};
 const core=require('../app-core.js');
 async function openLegacy(){return new Promise((resolve,reject)=>{const r=indexedDB.open('ScoreAnalysisDB',1);r.onupgradeneeded=()=>r.result.createObjectStore('batches',{keyPath:'key'});r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
@@ -21,5 +22,17 @@ async function put(db,key,value){await new Promise((resolve,reject)=>{const tx=d
  await core.storage.setWorkspace(a.id);assert.equal(core.storage.workspaceLocalGet('seating:test'),'a');
  const listed=await core.workspaces.list();assert.equal(listed.length,3);
  await core.storage.setWorkspace(b.id);assert.equal(await core.storage.acquireLease(),true);await core.workspaces.remove(a.id);assert.equal(await core.workspaces.get(a.id),null);
+ assert.equal(await core.workspaces.ensure(a.id),null);
+ assert.equal((await core.storage.read('scoreBatches')).batches[0].id,'b');
+ const replacement=await core.workspaces.create({academicYear:'2026—2027',grade:'八年级'});
+ assert.notEqual(replacement.id,a.id);
+ const inactiveLock='xqks:workspace-lock:'+replacement.id;
+ global.localStorage.setItem(inactiveLock,JSON.stringify({owner:'another-tab',expiresAt:Date.now()+120000}));
+ await assert.rejects(()=>core.workspaces.remove(replacement.id),/另一标签页/);
+ global.localStorage.removeItem(inactiveLock);
+ await core.workspaces.remove(replacement.id);
+ await core.workspaces.remove(archive.id);
+ assert.equal(await core.workspaces.ensureLegacyArchive(),null);
+ assert.equal(await core.workspaces.get(archive.id),null);
  await core.storage.close();const originalStorage=global.localStorage;Object.defineProperty(global,'localStorage',{configurable:true,get(){throw Error('blocked');}});await assert.rejects(()=>core.storage.acquireLease(),/无法提供可靠的工作区编辑锁/);Object.defineProperty(global,'localStorage',{configurable:true,writable:true,value:originalStorage});console.log('PASS workspaces: isolated databases, local keys, registry lifecycle and non-destructive legacy archive');
 })().catch(e=>{console.error(e);process.exitCode=1;});
