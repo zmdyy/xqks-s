@@ -6442,51 +6442,90 @@ function renderCollectiveStudentOverviewHeatmap(model, onlyAbnormal, chartEl, sc
     setCollectiveHeatmapExportEnabled(true);
 }
 
-async function showCollectiveReviewedPaper(host, item) {
-    var snapshots = window.notebookReviewedSnapshots;
-    if (!item.batchId || !snapshots) {
+function showCollectiveReviewedPaper(host, item) {
+    var renderCrops = window.notebookRenderReviewedCrops;
+    if (!item.batchId || !renderCrops) {
         host.textContent = '暂无已确认的切题。保存考试并在「上传管理 → 试卷切题复核」确认后可查看。';
         return;
     }
-    try {
-        var widestView = Math.min(1000, window.innerWidth * .94);
-        var shots = await snapshots(item, {width:Math.ceil(widestView * Math.max(2, window.devicePixelRatio || 1))});
-        if (!host.isConnected) return;
-        if (!shots || !shots.length) {
-            host.textContent = '暂无已确认的切题。可在「上传管理 → 试卷切题复核」确认本题。';
-            return;
-        }
-        var section = document.createElement('details');
-        section.className = 'collective-reviewed-paper';
-        section.open = true;
-        var heading = document.createElement('summary');
-        heading.textContent = '原卷切题' + (shots.length > 1 ? '（' + shots.length + ' 段）' : '');
-        section.appendChild(heading);
-        var gallery = document.createElement('div');
-        gallery.className = 'collective-reviewed-paper-gallery';
-        section.appendChild(gallery);
-        shots.forEach(function(src, index) {
-            var button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'collective-reviewed-paper-image';
-            var name = '原题图' + (shots.length > 1 ? ' ' + (index + 1) : '');
-            button.setAttribute('aria-label', '放大' + name);
-            button.setAttribute('aria-pressed', 'false');
-            var image = document.createElement('img');
-            image.src = src;
-            image.alt = name;
-            button.appendChild(image);
-            button.onclick = function() {
-                var enlarged = button.getAttribute('aria-pressed') === 'true';
-                button.setAttribute('aria-pressed', String(!enlarged));
-                button.setAttribute('aria-label', (enlarged ? '放大' : '缩小') + name);
-            };
-            gallery.appendChild(button);
-        });
-        host.replaceChildren(section);
-    } catch (error) {
-        if (host.isConnected) host.textContent = '原卷切题读取失败。可在「试卷切题复核」核对原卷文件。';
+    if (!window.notebookReviewStatus(item)) {
+        host.textContent = '暂无已确认的切题。可在「上传管理 → 试卷切题复核」确认本题。';
+        return;
     }
+
+    host.innerHTML = '<details class="collective-reviewed-paper" open>'
+        + '<summary>原卷切题</summary>'
+        + '<div class="collective-paper-zoom" role="group" aria-label="题图缩放"></div>'
+        + '<div class="collective-paper-render-status" role="status"></div>'
+        + '<div class="collective-reviewed-paper-gallery" tabindex="0" aria-label="原卷切题滚动区">'
+        + '<div class="collective-reviewed-paper-pages"></div></div></details>';
+    var heading = host.querySelector('summary');
+    var toolbar = host.querySelector('.collective-paper-zoom');
+    var status = host.querySelector('.collective-paper-render-status');
+    var gallery = host.querySelector('.collective-reviewed-paper-gallery');
+    var pages = host.querySelector('.collective-reviewed-paper-pages');
+    var requested = 1, displayed = 0, rendering = false;
+    var controls = [1, 1.5, 2].map(function(zoom) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = zoom * 100 + '%';
+        button.setAttribute('aria-pressed', 'false');
+        button.onclick = function() { void zoomTo(zoom); };
+        toolbar.appendChild(button);
+        return {button:button, zoom:zoom};
+    });
+
+    async function zoomTo(zoom) {
+        requested = zoom;
+        if (rendering || displayed === zoom) return;
+        rendering = true;
+        gallery.setAttribute('aria-busy', 'true');
+        try {
+            while (host.isConnected && displayed !== requested) {
+                var renderingZoom = requested;
+                status.textContent = '正在渲染 ' + renderingZoom * 100 + '%…';
+                var pixelRatio = Math.max(2, window.devicePixelRatio || 1);
+                var width = gallery.clientWidth || host.clientWidth;
+                var crops = await renderCrops(item, Math.ceil(width * renderingZoom * pixelRatio));
+                if (!host.isConnected) return;
+                if (renderingZoom !== requested) continue;
+                if (!crops || !crops.length) {
+                    host.textContent = '暂无已确认的切题。可在「上传管理 → 试卷切题复核」确认本题。';
+                    return;
+                }
+
+                var ratio = displayed ? renderingZoom / displayed : 1;
+                var left = gallery.scrollLeft * ratio, top = gallery.scrollTop * ratio;
+                heading.textContent = '原卷切题' + (crops.length > 1 ? '（' + crops.length + ' 段）' : '');
+                pages.style.width = renderingZoom * 100 + '%';
+                pages.replaceChildren(...crops.map(function(strips, index) {
+                    var button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'collective-reviewed-paper-image';
+                    var name = '原题图' + (crops.length > 1 ? ' ' + (index + 1) : '');
+                    var expanded = renderingZoom === 2;
+                    button.setAttribute('aria-label', (expanded ? '缩小' : '放大') + name);
+                    button.dataset.zoomBack = String(expanded);
+                    button.onclick = function() { void zoomTo(displayed === 2 ? 1 : 2); };
+                    button.append(...strips);
+                    return button;
+                }));
+                gallery.scrollTo(left, top);
+                displayed = renderingZoom;
+                controls.forEach(function(control) {
+                    control.button.setAttribute('aria-pressed', String(control.zoom === displayed));
+                });
+            }
+            status.textContent = '';
+        } catch (error) {
+            if (host.isConnected) status.textContent = '原卷切题读取失败，可再次点击倍率重试。';
+        } finally {
+            rendering = false;
+            gallery.removeAttribute('aria-busy');
+        }
+    }
+
+    void zoomTo(1);
 }
 
 function showCollectiveHeatmapCellDetail(questionIndex, rowIndex) {
@@ -11981,15 +12020,17 @@ function closeErrorNotebookModal() {
 .collective-paper-host { margin-bottom: 12px; font-size: 12px; color: #526175; }
 .collective-reviewed-paper { padding: 6px 10px; border: 1px solid #dce5ee; border-radius: 6px; }
 .collective-reviewed-paper summary { cursor: pointer; color: #193a56; font-weight: 700; }
-.collective-reviewed-paper-gallery { max-height: min(360px, 44vh); overflow: auto; }
-.collective-reviewed-paper-image { display: block; width: 100%; margin: 6px 0; padding: 0; border: 0; background: white; cursor: zoom-in; }
-.collective-reviewed-paper-image img { display: block; width: 100%; height: auto; }
-.collective-reviewed-paper-image[aria-pressed="true"] { cursor: zoom-out; }
-.collective-reviewed-paper-gallery:has([aria-pressed="true"]) { max-height: none; }
-#studentListModalPanel:has(.collective-reviewed-paper[open] [aria-pressed="true"]) { width: min(94vw, 1000px) !important; max-width: none !important; }
+.collective-paper-zoom { display: flex; gap: 6px; margin: 6px 0; }
+.collective-paper-zoom button { padding: 3px 9px; border: 1px solid #cbd9e7; border-radius: 5px; color: #193a56; background: white; cursor: pointer; }
+.collective-paper-zoom button[aria-pressed="true"] { color: white; background: #215985; border-color: #215985; }
+.collective-paper-render-status:not(:empty) { margin: 4px 0; }
+.collective-reviewed-paper-gallery { max-height: min(390px, 48vh); overflow: auto; scrollbar-gutter: stable; }
+.collective-reviewed-paper-image { display: block; width: 100%; margin: 0 0 8px; padding: 0; border: 0; background: white; cursor: zoom-in; }
+.collective-reviewed-paper-image canvas { display: block; width: 100%; height: auto; }
+.collective-reviewed-paper-image[data-zoom-back="true"] { cursor: zoom-out; }
 </style>
 <div id="studentListModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:10000;justify-content:center;align-items:center;" onclick="if(event.target===this)closeStudentListModal()">
-    <div id="studentListModalPanel" style="background:#fff;border-radius:10px;max-width:700px;width:92%;max-height:80vh;overflow-y:auto;padding:20px;box-shadow:0 4px 20px rgba(0,0,0,0.3);">
+    <div style="background:#fff;border-radius:10px;max-width:700px;width:92%;max-height:80vh;overflow-y:auto;padding:20px;box-shadow:0 4px 20px rgba(0,0,0,0.3);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
             <h3 id="studentListModalTitle" style="margin:0;font-size:16px;"></h3>
             <button onclick="closeStudentListModal()" style="background:none;border:none;font-size:24px;cursor:pointer;color:#999;line-height:1;">×</button>
@@ -12008,7 +12049,7 @@ function closeStudentListModal() {
 }
 </script>
 <script src="paper-crop-engine.js"></script>
-<script src="notebook-crop-review.js?v=collective-sharp-crops"></script>
+<script src="notebook-crop-review.js?v=paper-zoom"></script>
 <script src="full-data-backup.js?v=5"></script>
 </body>
 </html>

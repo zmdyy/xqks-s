@@ -26,7 +26,7 @@
     return !!records.length&&records.every(rec=>rec?.confirmed&&rec.regions?.length&&
       (batch.uploadedPdfs||[]).some(p=>p.id===rec.fileId&&p.fileName===rec.fileName&&notebookPdfBytes(p)));
   };
-  window.notebookReviewedSnapshots = async function(item, {width} = {}) {
+  async function renderReviewedCrops(item, {width, canvases = false} = {}) {
     if(!window.notebookReviewStatus(item))return null;
     const batch=findBatch(item.batchId),records=getRecords(item),output=[],seen=new Set();
     const docs=new Map();
@@ -47,26 +47,37 @@
           if(width>0){
             const unit=page.getViewport({scale:1});
             const cropWidth=unit.width*r.w,cropHeight=unit.height*r.h;
-            // Bound the output canvas even for a tall or unusually narrow selection.
-            scale=Math.min(width/cropWidth,4095/Math.max(cropWidth,cropHeight),Math.sqrt(7.98e6/(cropWidth*cropHeight)));
+            // Interactive previews can split tall regions into strips at the same scale.
+            // Keep existing single-image callers within their original bitmap limits.
+            scale=canvases
+              ?Math.min(width/cropWidth,4095/cropWidth,Math.sqrt(24e6/(cropWidth*cropHeight)))
+              :Math.min(width/cropWidth,4095/Math.max(cropWidth,cropHeight),Math.sqrt(7.98e6/(cropWidth*cropHeight)));
           }
           const vp=page.getViewport({scale}),pageWidth=Math.ceil(vp.width),pageHeight=Math.ceil(vp.height);
           const x=Math.floor(r.x*pageWidth),y=Math.floor(r.y*pageHeight);
-          const out=document.createElement('canvas');
-          out.width=Math.max(1,Math.min(pageWidth-x,Math.ceil(r.w*pageWidth)));
-          out.height=Math.max(1,Math.min(pageHeight-y,Math.ceil(r.h*pageHeight)));
-          // Translate the viewport onto the smaller crop canvas. A full-page
-          // high-resolution bitmap is never needed, even for short selections.
-          await page.render({canvasContext:out.getContext('2d'),viewport:vp,transform:[1,0,0,1,-x,-y],
-            background:'#fff'}).promise;
-          output.push(out.toDataURL('image/png'));
+          const cropWidth=Math.max(1,Math.min(pageWidth-x,Math.ceil(r.w*pageWidth)));
+          const cropHeight=Math.max(1,Math.min(pageHeight-y,Math.ceil(r.h*pageHeight)));
+          const stripHeight=canvases?Math.min(4096,Math.floor(8e6/cropWidth)):cropHeight;
+          const strips=[];
+          for(let top=0;top<cropHeight;top+=stripHeight){
+            const out=document.createElement('canvas');
+            out.width=cropWidth;
+            out.height=Math.min(stripHeight,cropHeight-top);
+            // Translate the PDF viewport straight onto the crop or strip.
+            await page.render({canvasContext:out.getContext('2d'),viewport:vp,
+              transform:[1,0,0,1,-x,-y-top],background:'#fff'}).promise;
+            strips.push(out);
+          }
+          output.push(canvases?strips:strips[0].toDataURL('image/png'));
         }
       }
       return output;
     } finally {
       for(const doc of docs.values())if(doc.destroy)await doc.destroy();
     }
-  };
+  }
+  window.notebookReviewedSnapshots = renderReviewedCrops;
+  window.notebookRenderReviewedCrops = (item,width) => renderReviewedCrops(item,{width,canvases:true});
   // Use all visible question anchors to set boundaries, even when a question has no score column.
   function buildTextCandidates(pages, questions) {
     var anchors=[], hits={}, result={};
