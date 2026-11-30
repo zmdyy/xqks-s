@@ -9,7 +9,7 @@
     <link rel="preload" href="seating.js?v=report-image-actions" as="script">
     <link rel="preload" href="seating-data.js" as="script">
     <link rel="preload" href="seating-engine.js" as="script">
-    <link rel="stylesheet" href="app.css?v=workspace-removal">
+    <link rel="stylesheet" href="app.css?v=personal-item-detail">
     <script src="app-core.js?v=workspace-removal"></script>
     <script src="workspace-manager.js?v=workspace-removal"></script>
     <script src="echarts.min.js"></script>
@@ -521,6 +521,14 @@
     <div class="results-section analysis-anchor-section" id="rankingTableOutput" data-analysis-section="rankingTableOutput">
         <div class="no-data">请先在「上传管理」中上传Excel数据，然后搜索姓名或设置排名范围点击查询</div>
     </div>
+    <dialog class="personal-item-dialog" id="personalItemDialog" aria-labelledby="personalItemTitle">
+        <header class="personal-item-header">
+            <div><h2 id="personalItemTitle"></h2><p id="personalItemExam"></p></div>
+            <form method="dialog"><button class="image-action-btn" type="submit" aria-label="关闭小题对比">关闭</button></form>
+        </header>
+        <div class="personal-item-subjects" id="personalItemSubjects" role="group" aria-label="选择科目"></div>
+        <div id="personalItemContent"></div>
+    </dialog>
     <div id="aiAnalysisOutput" class="analysis-anchor-section" data-analysis-section="aiAnalysisOutput" style="display:none;">
         <div class="ai-analysis-container">
             <h3>AI分析数据（JSON已生成，点击复制）</h3>
@@ -1147,7 +1155,8 @@
     </div>
 </div>
 
-<script src="reports.js?v=question-table-copy"></script>
+<script src="reports.js?v=personal-item-detail"></script>
+<script src="personal-item-detail.js?v=1"></script>
 <script src="class-comparison.js?v=grade-chart-subject-label"></script>
 <script src="seating-data.js"></script>
 <script src="seating-engine.js"></script>
@@ -4355,6 +4364,7 @@ function displayPersonalResults() {
     const rankingTableOutput = document.getElementById('rankingTableOutput');
     const aiOutput = document.getElementById('aiAnalysisOutput');
     const dataContent = document.getElementById('analysisDataContent');
+    rankingTableOutput.onclick = null;
     const rankType = document.getElementById('rankType').value;
     const searchName = document.getElementById('nameSearch').value.trim();
     const isSearching = searchName.length > 0;
@@ -4420,7 +4430,15 @@ function displayPersonalResults() {
         const bg = studentColorMap[sName];
         return bg ? `style="background-color:${bg};font-weight:bold;"` : '';
     };
-    let html = `<div class="info-section">${isSearching ? `<strong>检索模式：</strong> 正在显示学生 <strong>${searchName}</strong> 在总榜排名 ${anchorRank} 周围的上下文（第 ${startRank} 至 ${endRank} 名）。` : `<strong>排名模式：</strong> 显示第 ${startRank} 至 ${endRank} 名。`}</div><table><thead><tr><th>序号</th><th style="background:#2980b9;">姓名/${anchorSubjName||'总分'}</th><th>行政班级</th><th>科类/类型</th>`;
+    const itemDetails = window.PersonalItemDetail?.forRanking(combinedStudentData, allSubjectHeaders);
+    const rankingScore = (entry, subject, empty) => {
+        const {student, subjectData} = entry;
+        const name = escapeHtml(getStudentDisplayName(student));
+        const score = escapeHtml(pickDataValue(subjectData.score, null, empty));
+        const contents = `<span class="rank-display">${name}</span><span class="score-display">${score}</span>`;
+        return itemDetails?.cell(student, subject, contents) ?? contents;
+    };
+    let html = `<div class="info-section">${isSearching ? `<strong>检索模式：</strong> 正在显示学生 <strong>${escapeHtml(searchName)}</strong> 在总榜排名 ${anchorRank} 周围的上下文（第 ${startRank} 至 ${endRank} 名）。` : `<strong>排名模式：</strong> 显示第 ${startRank} 至 ${endRank} 名。`}</div><table><thead><tr><th>序号</th><th style="background:#2980b9;">姓名/${anchorSubjName||'总分'}</th><th>行政班级</th><th>科类/类型</th>`;
     dispSubjHeaders.forEach(s => { html += `<th>${s.name}<br><span class="header-format">姓名/分数</span></th>`; });
     html += '</tr></thead><tbody>';
     sortedIndices.forEach(di => {
@@ -4428,18 +4446,19 @@ function displayPersonalResults() {
         let dispRank = ae ? ae.rankValue : `(${di + 1})`;
         html += `<tr><td>${dispRank}</td>`;
         if (ae) {
-            const stl = getCellStyle(ae.student.name);
-            html += `<td ${stl}><div class="rank-display">${getStudentDisplayName(ae.student)}</div><div class="score-display">${pickDataValue(ae.subjectData.score, null, '-')}</div></td><td>${ae.student.class}</td><td>${ae.student.schoolType||ae.student.candidateType||'-'}</td>`;
+            const stl = getCellStyle(getStudentDisplayName(ae.student));
+            html += `<td ${stl}>${rankingScore(ae, anchorSubjName, '-')}</td><td>${escapeHtml(ae.student.class ?? '')}</td><td>${escapeHtml(ae.student.schoolType||ae.student.candidateType||'-')}</td>`;
         } else { html += '<td>-</td><td>-</td><td>-</td>'; }
         dispSubjHeaders.forEach(s => {
             const list = columnsFullDataMap[s.name], entry = list?.[di] || null;
-            if (entry) { const stl = getCellStyle(getStudentDisplayName(entry.student)); html += `<td ${stl}><div class="rank-display">${getStudentDisplayName(entry.student)}</div><div class="score-display">${pickDataValue(entry.subjectData.score, null, '')}</div></td>`; }
+            if (entry) { const stl = getCellStyle(getStudentDisplayName(entry.student)); html += `<td ${stl}>${rankingScore(entry, s.name, '')}</td>`; }
             else html += '<td>-</td>';
         });
         html += '</tr>';
     });
     html += '</tbody></table>';
     rankingTableOutput.innerHTML = html;
+    rankingTableOutput.onclick = itemDetails?.open || null;
 }
 
 function extractStudentAnalysisData(studentName, weakRateThOpt) {

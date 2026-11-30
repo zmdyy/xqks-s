@@ -1454,7 +1454,7 @@ async function exportReportListImage(button, copy = false) {
     const reportName = report?.querySelector('h2')?.textContent.trim() || '';
     const metadata = [...(report?.querySelectorAll('.sr-meta > div, .cr-meta > div') || [])]
         .map(node => node.textContent.trim()).filter(text => !text.startsWith('生成时间'));
-    const caption = [reportName, ...metadata].filter(Boolean).join(' · ');
+    const caption = section.dataset.reportImageCaption || [reportName, ...metadata].filter(Boolean).join(' · ');
     const renderPng = async () => {
         if (document.fonts?.ready) await document.fonts.ready;
         return AppCore.images.canvasPng(drawReportListImage(section, title, caption));
