@@ -6160,6 +6160,7 @@ function renderCollectiveHeatmap() {
 
     subjectName = subjectResolution.subjectName || String(subjectName || '').trim();
     var model = (!fd || !fd.headers || !fd.headers.length || !fd.data || !fd.data.length) ? null : buildCollectiveHeatmapModel(fd, subjectName);
+    if (model) model.batchId = DataPool.currentBatchId;
     collectiveHeatmapContext = model;
     var fallbackSelect = document.getElementById('collectiveHeatmapFallbackStep');
     if (fallbackSelect) {
@@ -6441,6 +6442,53 @@ function renderCollectiveStudentOverviewHeatmap(model, onlyAbnormal, chartEl, sc
     setCollectiveHeatmapExportEnabled(true);
 }
 
+async function showCollectiveReviewedPaper(host, item) {
+    var snapshots = window.notebookReviewedSnapshots;
+    if (!item.batchId || !snapshots) {
+        host.textContent = '暂无已确认的切题。保存考试并在「上传管理 → 试卷切题复核」确认后可查看。';
+        return;
+    }
+    try {
+        var widestView = Math.min(1000, window.innerWidth * .94);
+        var shots = await snapshots(item, {width:Math.ceil(widestView * Math.max(2, window.devicePixelRatio || 1))});
+        if (!host.isConnected) return;
+        if (!shots || !shots.length) {
+            host.textContent = '暂无已确认的切题。可在「上传管理 → 试卷切题复核」确认本题。';
+            return;
+        }
+        var section = document.createElement('details');
+        section.className = 'collective-reviewed-paper';
+        section.open = true;
+        var heading = document.createElement('summary');
+        heading.textContent = '原卷切题' + (shots.length > 1 ? '（' + shots.length + ' 段）' : '');
+        section.appendChild(heading);
+        var gallery = document.createElement('div');
+        gallery.className = 'collective-reviewed-paper-gallery';
+        section.appendChild(gallery);
+        shots.forEach(function(src, index) {
+            var button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'collective-reviewed-paper-image';
+            var name = '原题图' + (shots.length > 1 ? ' ' + (index + 1) : '');
+            button.setAttribute('aria-label', '放大' + name);
+            button.setAttribute('aria-pressed', 'false');
+            var image = document.createElement('img');
+            image.src = src;
+            image.alt = name;
+            button.appendChild(image);
+            button.onclick = function() {
+                var enlarged = button.getAttribute('aria-pressed') === 'true';
+                button.setAttribute('aria-pressed', String(!enlarged));
+                button.setAttribute('aria-label', (enlarged ? '放大' : '缩小') + name);
+            };
+            gallery.appendChild(button);
+        });
+        host.replaceChildren(section);
+    } catch (error) {
+        if (host.isConnected) host.textContent = '原卷切题读取失败。可在「试卷切题复核」核对原卷文件。';
+    }
+}
+
 function showCollectiveHeatmapCellDetail(questionIndex, rowIndex) {
     var model = collectiveHeatmapContext;
     if (!model) return;
@@ -6475,10 +6523,22 @@ function showCollectiveHeatmapCellDetail(questionIndex, rowIndex) {
     }
     html += '<div style="margin-bottom:10px;font-size:12px;color:#475569;"><b>题目：</b>' + escapeHtml(qm.q.title || qm.label || '') + '</div>';
 
+    html += '<div class="collective-paper-host" data-collective-paper>正在读取原卷切题…</div>';
+    function openDetail() {
+        showStudentListModal(title, html);
+        var scoreHeader = qm.q.scoreHeader || '';
+        var prefix = model.subjectName + '_';
+        var itemName = scoreHeader.startsWith(prefix)
+            ? scoreHeader.slice(prefix.length).replace(/[（(][\d.]+分[）)]$/, '')
+            : qm.q.title;
+        var host = document.querySelector('#studentListModalBody [data-collective-paper]');
+        void showCollectiveReviewedPaper(host, {batchId:model.batchId,subjectName:model.subjectName,itemName:itemName});
+    }
+
     if (!abnormalStudents.length) {
         html += '<div class="diagnosis-empty" style="padding:24px 12px;">当前群体在这道题上没有识别到异常学生。</div>';
-        showStudentListModal(title, html);
-            return;
+        openDetail();
+        return;
     }
 
     html += '<div style="overflow:auto;max-height:520px;"><table class="diagnosis-detail-table"><thead><tr><th>#</th><th>姓名</th><th>班级</th><th>本题得分率</th><th>其余题均值</th><th>偏离</th></tr></thead><tbody>';
@@ -6491,7 +6551,7 @@ function showCollectiveHeatmapCellDetail(questionIndex, rowIndex) {
             + '<td class="diag-num" style="color:#b91c1c;font-weight:700;">' + (gap == null ? '-' : '-' + Math.round(gap*100) + '个百分点') + '</td></tr>';
     });
     html += '</tbody></table></div>';
-    showStudentListModal(title, html);
+    openDetail();
 }
 
 
@@ -11917,8 +11977,19 @@ function closeErrorNotebookModal() {
 }
 </script>
 <!-- 学生名单弹窗 -->
+<style>
+.collective-paper-host { margin-bottom: 12px; font-size: 12px; color: #526175; }
+.collective-reviewed-paper { padding: 6px 10px; border: 1px solid #dce5ee; border-radius: 6px; }
+.collective-reviewed-paper summary { cursor: pointer; color: #193a56; font-weight: 700; }
+.collective-reviewed-paper-gallery { max-height: min(360px, 44vh); overflow: auto; }
+.collective-reviewed-paper-image { display: block; width: 100%; margin: 6px 0; padding: 0; border: 0; background: white; cursor: zoom-in; }
+.collective-reviewed-paper-image img { display: block; width: 100%; height: auto; }
+.collective-reviewed-paper-image[aria-pressed="true"] { cursor: zoom-out; }
+.collective-reviewed-paper-gallery:has([aria-pressed="true"]) { max-height: none; }
+#studentListModalPanel:has(.collective-reviewed-paper[open] [aria-pressed="true"]) { width: min(94vw, 1000px) !important; max-width: none !important; }
+</style>
 <div id="studentListModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:10000;justify-content:center;align-items:center;" onclick="if(event.target===this)closeStudentListModal()">
-    <div style="background:#fff;border-radius:10px;max-width:700px;width:92%;max-height:80vh;overflow-y:auto;padding:20px;box-shadow:0 4px 20px rgba(0,0,0,0.3);">
+    <div id="studentListModalPanel" style="background:#fff;border-radius:10px;max-width:700px;width:92%;max-height:80vh;overflow-y:auto;padding:20px;box-shadow:0 4px 20px rgba(0,0,0,0.3);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
             <h3 id="studentListModalTitle" style="margin:0;font-size:16px;"></h3>
             <button onclick="closeStudentListModal()" style="background:none;border:none;font-size:24px;cursor:pointer;color:#999;line-height:1;">×</button>
@@ -11937,7 +12008,7 @@ function closeStudentListModal() {
 }
 </script>
 <script src="paper-crop-engine.js"></script>
-<script src="notebook-crop-review.js?v=8"></script>
+<script src="notebook-crop-review.js?v=collective-sharp-crops"></script>
 <script src="full-data-backup.js?v=5"></script>
 </body>
 </html>

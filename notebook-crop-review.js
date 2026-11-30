@@ -10,33 +10,62 @@
       return String(info.major)===String(major) || info.kind==='major-list' && info.majors.map(String).includes(String(major));
     });
   }
-  function getRecord(item) {
-    var batch=findBatch(item.batchId), major=notebookMajorFromItem(item.lookupItemName || item.itemName);
-    var rec=batch && batch.notebookCropReviews && batch.notebookCropReviews[key(item.subjectName,major)];
-    return mappingValid(rec,major) ? rec : null;
+  function getRecords(item) {
+    const batch=findBatch(item.batchId);
+    if(!batch)return [];
+    const name=item.lookupItemName||item.itemName;
+    const info=typeof getCanonicalQuestionRefInfo==='function'?getCanonicalQuestionRefInfo(name):null;
+    const majors=info?.kind==='major-list'?info.majors:[info?.major??notebookMajorFromItem(name)].filter(Boolean);
+    return majors.map(major=>{
+      const rec=batch.notebookCropReviews?.[key(item.subjectName,major)];
+      return mappingValid(rec,major)?rec:null;
+    });
   }
-  window.notebookReviewStatus = function(item){
-    var batch=findBatch(item.batchId),rec=getRecord(item);
-    if(!rec || !rec.confirmed || !rec.regions || !rec.regions.length) return false;
-    return !!(batch.uploadedPdfs||[]).find(function(p){return p.id===rec.fileId && p.fileName===rec.fileName && notebookPdfBytes(p);});
+  window.notebookReviewStatus = function(item) {
+    const batch=findBatch(item.batchId),records=getRecords(item);
+    return !!records.length&&records.every(rec=>rec?.confirmed&&rec.regions?.length&&
+      (batch.uploadedPdfs||[]).some(p=>p.id===rec.fileId&&p.fileName===rec.fileName&&notebookPdfBytes(p)));
   };
-  window.notebookReviewedSnapshots = async function(item) {
-    var batch=findBatch(item.batchId), rec=getRecord(item);
-    if(!batch || !rec || !rec.confirmed || !rec.regions || !rec.regions.length) return null;
-    var pdf=(batch.uploadedPdfs||[]).find(function(p){return p.id===rec.fileId && p.fileName===rec.fileName;});
-    if(!pdf) return null;
-    var bytes=notebookPdfBytes(pdf); if(!bytes) return null;
-    var doc=await pdfjsLib.getDocument({data:bytes.slice(),disableWorker:true}).promise, output=[];
+  window.notebookReviewedSnapshots = async function(item, {width} = {}) {
+    if(!window.notebookReviewStatus(item))return null;
+    const batch=findBatch(item.batchId),records=getRecords(item),output=[],seen=new Set();
+    const docs=new Map();
     try {
-    for(var i=0;i<rec.regions.length;i++){
-      var r=rec.regions[i], page=await doc.getPage(r.page), vp=page.getViewport({scale:2});
-      var full=document.createElement('canvas');full.width=Math.ceil(vp.width);full.height=Math.ceil(vp.height);
-      await page.render({canvasContext:full.getContext('2d'),viewport:vp}).promise;
-      var x=Math.floor(r.x*full.width),y=Math.floor(r.y*full.height),w=Math.max(1,Math.min(full.width-x,Math.ceil(r.w*full.width))),h=Math.max(1,Math.min(full.height-y,Math.ceil(r.h*full.height)));
-      var out=document.createElement('canvas');out.width=w;out.height=h;var ctx=out.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(full,x,y,w,h,0,0,w,h);output.push(out.toDataURL('image/png'));
+      for(const rec of records){
+        let doc=docs.get(rec.fileId);
+        if(!doc){
+          const pdf=batch.uploadedPdfs.find(p=>p.id===rec.fileId&&p.fileName===rec.fileName);
+          doc=await pdfjsLib.getDocument({data:notebookPdfBytes(pdf).slice(),disableWorker:true}).promise;
+          docs.set(rec.fileId,doc);
+        }
+        for(const r of rec.regions){
+          const signature=JSON.stringify([rec.fileId,r.page,r.x,r.y,r.w,r.h]);
+          if(seen.has(signature))continue;
+          seen.add(signature);
+          const page=await doc.getPage(r.page);
+          let scale=2;
+          if(width>0){
+            const unit=page.getViewport({scale:1});
+            const cropWidth=unit.width*r.w,cropHeight=unit.height*r.h;
+            // Bound the output canvas even for a tall or unusually narrow selection.
+            scale=Math.min(width/cropWidth,4095/Math.max(cropWidth,cropHeight),Math.sqrt(7.98e6/(cropWidth*cropHeight)));
+          }
+          const vp=page.getViewport({scale}),pageWidth=Math.ceil(vp.width),pageHeight=Math.ceil(vp.height);
+          const x=Math.floor(r.x*pageWidth),y=Math.floor(r.y*pageHeight);
+          const out=document.createElement('canvas');
+          out.width=Math.max(1,Math.min(pageWidth-x,Math.ceil(r.w*pageWidth)));
+          out.height=Math.max(1,Math.min(pageHeight-y,Math.ceil(r.h*pageHeight)));
+          // Translate the viewport onto the smaller crop canvas. A full-page
+          // high-resolution bitmap is never needed, even for short selections.
+          await page.render({canvasContext:out.getContext('2d'),viewport:vp,transform:[1,0,0,1,-x,-y],
+            background:'#fff'}).promise;
+          output.push(out.toDataURL('image/png'));
+        }
+      }
+      return output;
+    } finally {
+      for(const doc of docs.values())if(doc.destroy)await doc.destroy();
     }
-    return output;
-    } finally { if (doc.destroy) await doc.destroy(); }
   };
   // Use all visible question anchors to set boundaries, even when a question has no score column.
   function buildTextCandidates(pages, questions) {
