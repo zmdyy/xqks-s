@@ -70,7 +70,22 @@ const server=http.createServer((req,res)=>{
   await images.first().waitFor();
   assert.deepEqual(await images.first().evaluate(img=>window.colorOf(img)),[255,0,0]);
   const previewSize=await images.first().evaluate(canvas=>({pixels:canvas.width,css:canvas.clientWidth}));
-  assert.ok(previewSize.css>=960,'the default preview fills the wider desktop modal');
+  assert.ok(previewSize.css>=750,'the question remains readable beside the roster');
+  const layout=modal.locator('.collective-detail-layout');
+  const rosterPane=modal.locator('.collective-detail-roster');
+  const rosterScroll=modal.getByRole('region',{name:'学生名单'});
+  async function boxes(){
+   return {
+    modal:await modal.locator(':scope > div').boundingBox(),
+    paper:await modal.locator('.collective-paper-host').boundingBox(),
+    roster:await rosterPane.boundingBox()
+   };
+  }
+  const wide=await boxes();
+  assert.ok(wide.modal.width>1250);
+  assert.ok(wide.roster.x>=wide.paper.x+wide.paper.width);
+  assert.ok(Math.abs(wide.roster.y-wide.paper.y)<1);
+  assert.ok(await rosterScroll.evaluate(el=>el.scrollWidth===el.clientWidth));
   assert.equal(await modal.getByRole('button',{name:'125%',exact:true}).getAttribute('aria-pressed'),'true');
   assert.ok(await gallery.evaluate(el=>el.scrollWidth===el.clientWidth),'125% fits without horizontal scrolling');
   assert.ok(previewSize.pixels>=2*previewSize.css,'render the PDF crop at high pixel density');
@@ -91,6 +106,14 @@ const server=http.createServer((req,res)=>{
   await normalCheckbox.check();
   assert.equal(await roster.locator('input:checked').count(),2);
   assert.equal(await roster.getByRole('row').filter({hasText:'样本丙'}).getByRole('cell').nth(4).textContent(),'—');
+  await roster.evaluate(body=>{
+   for(let i=0;i<40;i++)body.append(body.lastElementChild.cloneNode(true));
+  });
+  assert.ok(await rosterScroll.evaluate(el=>{
+   el.scrollTop=300;
+   return el.scrollTop>0;
+  }));
+  assert.equal(await gallery.evaluate(el=>el.scrollTop),0,'roster scroll leaves paper in place');
   const zoom=modal.getByRole('group',{name:'题图缩放'});
   for(const percent of [100,150,200]){
    const control=zoom.getByRole('button',{name:percent+'%',exact:true});
@@ -126,6 +149,10 @@ const server=http.createServer((req,res)=>{
   await open('15');
   await modal.getByText(/暂无已确认的切题/).waitFor();
   assert.equal(await images.count(),0);
+  const missing=await boxes();
+  assert.equal(Math.round(missing.modal.width),1040);
+  assert.ok(missing.roster.y>=missing.paper.y+missing.paper.height);
+  assert.equal(await layout.evaluate(el=>getComputedStyle(el).display),'block');
   assert.ok(await modal.getByText('样本甲').isVisible());
 
   // A render finishing after another cell opens must never replace the newly opened question.
@@ -141,6 +168,9 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(()=>window.finishOld());
   assert.deepEqual(await images.first().evaluate(img=>window.colorOf(img)),[0,0,255]);
   await page.setViewportSize({width:390,height:720});
+  const narrow=await boxes();
+  assert.ok(narrow.roster.y>=narrow.paper.y+narrow.paper.height);
+  assert.ok(narrow.modal.width<390);
   assert.ok(await images.first().evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
   assert.ok(await gallery.evaluate(el=>el.scrollWidth===el.clientWidth),'125% also fits a narrow screen');
   assert.deepEqual(errors,[]);
