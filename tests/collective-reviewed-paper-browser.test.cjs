@@ -44,8 +44,15 @@ const server=http.createServer((req,res)=>{
       questions:[{q,label:name+'题',cells:[{avgRate:0,qStudents:[student]}],commonEntry:abnormal?{}:null}]};
     showCollectiveHeatmapCellDetail(0,0);
    };
-   window.colorOf=canvas=>Array.from(canvas.getContext('2d')
-      .getImageData(Math.floor(canvas.width/2),Math.floor(canvas.height/2),1,1).data).slice(0,3);
+   window.colorOf=canvas=>{
+    const strips=[...canvas.closest('button').querySelectorAll('canvas')];
+    let y=Math.floor(strips.reduce((sum,strip)=>sum+strip.height,0)/2);
+    for(const strip of strips){
+     if(y<strip.height)return Array.from(strip.getContext('2d')
+      .getImageData(Math.floor(strip.width/2),y,1,1).data).slice(0,3);
+     y-=strip.height;
+    }
+   };
   });
   const modal=page.locator('#studentListModal'),images=modal.locator('.collective-reviewed-paper canvas');
   const gallery=modal.locator('.collective-reviewed-paper-gallery');
@@ -54,17 +61,19 @@ const server=http.createServer((req,res)=>{
   await images.first().waitFor();
   assert.deepEqual(await images.first().evaluate(img=>window.colorOf(img)),[255,0,0]);
   const previewSize=await images.first().evaluate(canvas=>({pixels:canvas.width,css:canvas.clientWidth}));
-  assert.ok(previewSize.css>=600,'the default preview uses the width of the modal');
+  assert.ok(previewSize.css>=960,'the default preview fills the wider desktop modal');
+  assert.equal(await modal.getByRole('button',{name:'125%',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.ok(await gallery.evaluate(el=>el.scrollWidth===el.clientWidth),'125% fits without horizontal scrolling');
   assert.ok(previewSize.pixels>=2*previewSize.css,'render the PDF crop at high pixel density');
   assert.ok(await modal.getByText('样本甲').isVisible());
   const zoom=modal.getByRole('group',{name:'题图缩放'});
-  for(const percent of [150,200]){
+  for(const percent of [100,150,200]){
    const control=zoom.getByRole('button',{name:percent+'%',exact:true});
    await control.click();
    await page.waitForFunction(value=>document.querySelector('.collective-paper-zoom [aria-pressed="true"]')?.textContent===value+'%',percent);
    const size=await images.first().evaluate(canvas=>({pixels:canvas.width,css:canvas.clientWidth}));
-   assert.ok(Math.abs(size.css/previewSize.css-percent/100)<.02,'increase on-screen size at the selected zoom');
-   assert.ok(Math.abs(size.pixels/previewSize.pixels-percent/100)<.02,'render more source PDF pixels at the selected zoom');
+   assert.ok(Math.abs(size.css/previewSize.css-percent/125)<.02,'increase on-screen size at the selected zoom');
+   assert.ok(Math.abs(size.pixels/previewSize.pixels-percent/125)<.02,'render more source PDF pixels at the selected zoom');
   }
   assert.ok(await images.count()>1,'long crops retain scale by rendering strips');
   assert.ok(await images.evaluateAll(strips=>strips.every(s=>s.width<=4096&&s.height<=4096)));
@@ -74,7 +83,8 @@ const server=http.createServer((req,res)=>{
   });
   assert.ok(scroll.horizontal&&scroll.vertical&&scroll.left>0&&scroll.top>0);
   await modal.getByRole('button',{name:'缩小原题图'}).evaluate(button=>button.click());
-  await page.waitForFunction(()=>document.querySelector('.collective-paper-zoom [aria-pressed="true"]')?.textContent==='100%');
+  await page.waitForFunction(()=>document.querySelector('.collective-paper-zoom [aria-pressed="true"]')?.textContent==='125%');
+  assert.ok(await gallery.evaluate(el=>el.scrollWidth===el.clientWidth));
   await modal.locator('summary').click();
   assert.equal(await images.first().isVisible(),false);
 
@@ -105,6 +115,7 @@ const server=http.createServer((req,res)=>{
   assert.deepEqual(await images.first().evaluate(img=>window.colorOf(img)),[0,0,255]);
   await page.setViewportSize({width:390,height:720});
   assert.ok(await images.first().evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  assert.ok(await gallery.evaluate(el=>el.scrollWidth===el.clientWidth),'125% also fits a narrow screen');
   assert.deepEqual(errors,[]);
   console.log('PASS: confirmed PDF crops in the anomaly dialog, batch/subject/shared matching, zoom and asynchronous switching');
  }finally{await browser.close();server.close();}
