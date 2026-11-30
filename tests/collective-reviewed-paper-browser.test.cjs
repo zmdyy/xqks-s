@@ -37,12 +37,21 @@ const server=http.createServer((req,res)=>{
    const past={id:'past',uploadedPdfs:[old],notebookCropReviews:{'["物理","14"]':rec(old,['14(1-3)'])}};
    DataPool.batches=[active,past];
    DataPool.currentBatchId='past';
-   window.showTestCell=(name,subject='物理',batchId='now',abnormal=true)=>{
-    const student={row:{},name:'样本甲',className:'04班',rate:0,score:0};
-    const q={title:name.replace(/_/g,''),scoreHeader:subject+'_'+name+'（2分）',students:[student]};
-    collectiveHeatmapContext={batchId,subjectName:subject,threshold:.6,rows:[{label:'全班'}],
-      questions:[{q,label:name+'题',cells:[{avgRate:0,qStudents:[student]}],commonEntry:abnormal?{}:null}]};
-    showCollectiveHeatmapCellDetail(0,0);
+   window.showTestCell=(name,subject='物理',batchId='now',abnormal=true,grouped=false)=>{
+    const student={row:{姓名:'样本甲',班级:'04班'},name:'样本甲',className:'04班',rate:0,score:0};
+    const lowScore={row:{姓名:'样本乙',班级:'04班'},name:'样本乙',className:'04班',rate:.5,score:1};
+    const missingRow={姓名:'样本丙',班级:'04班'};
+    const outsider={row:{姓名:'其他组学生',班级:'05班'},name:'其他组学生',className:'05班',rate:0,score:0};
+    const q={title:name.replace(/_/g,''),scoreHeader:subject+'_'+name+'（2分）',students:[student,lowScore,outsider]};
+    const rows=[{label:'全班',rows:[...q.students.map(x=>x.row),missingRow]},
+      {label:'A',rows:[student.row,lowScore.row,missingRow]}];
+    const qm={q,label:name+'题',cells:[
+      {avgRate:1/6,qStudents:q.students},
+      {avgRate:.25,qStudents:[student,lowScore]}
+    ],commonEntry:abnormal?{}:null,individualEntry:abnormal?{affected:[student,outsider]}:null};
+    collectiveHeatmapContext={batchId,subjectName:subject,threshold:.6,rows,
+      fd:{nameField:'姓名',classField:'班级'},questions:[qm]};
+    showCollectiveHeatmapCellDetail(0,grouped?1:0);
    };
    window.colorOf=canvas=>{
     const strips=[...canvas.closest('button').querySelectorAll('canvas')];
@@ -65,7 +74,23 @@ const server=http.createServer((req,res)=>{
   assert.equal(await modal.getByRole('button',{name:'125%',exact:true}).getAttribute('aria-pressed'),'true');
   assert.ok(await gallery.evaluate(el=>el.scrollWidth===el.clientWidth),'125% fits without horizontal scrolling');
   assert.ok(previewSize.pixels>=2*previewSize.css,'render the PDF crop at high pixel density');
-  assert.ok(await modal.getByText('样本甲').isVisible());
+  const roster=modal.locator('.diagnosis-detail-table tbody');
+  assert.equal(await roster.getByRole('row').count(),4);
+  assert.equal(await roster.locator('input:checked').count(),2);
+  assert.deepEqual(await roster.locator('td strong').allTextContents(),['样本甲','其他组学生']);
+  assert.ok(await modal.getByText('低于阈值 3 / 3（有有效得分）').isVisible());
+  await open('14(1-3)','物理','now',true,true);
+  await images.first().waitFor();
+  assert.equal(await roster.getByRole('row').count(),3);
+  assert.equal(await roster.getByText('其他组学生').count(),0);
+  assert.equal(await roster.locator('input:checked').count(),1);
+  assert.deepEqual(await roster.locator('td strong').allTextContents(),['样本甲']);
+  assert.equal(await roster.getByText('样本甲').evaluate(el=>getComputedStyle(el).color),'rgb(185, 28, 28)');
+  const normalCheckbox=roster.getByRole('checkbox',{name:'选择样本乙（04班）'});
+  assert.equal(await normalCheckbox.isChecked(),false);
+  await normalCheckbox.check();
+  assert.equal(await roster.locator('input:checked').count(),2);
+  assert.equal(await roster.getByRole('row').filter({hasText:'样本丙'}).getByRole('cell').nth(4).textContent(),'—');
   const zoom=modal.getByRole('group',{name:'题图缩放'});
   for(const percent of [100,150,200]){
    const control=zoom.getByRole('button',{name:percent+'%',exact:true});
@@ -91,7 +116,9 @@ const server=http.createServer((req,res)=>{
   await open('14(1-3)','数学','now',false);
   await images.first().waitFor();
   assert.deepEqual(await images.first().evaluate(img=>window.colorOf(img)),[0,0,255]);
-  assert.ok(await modal.getByText(/没有识别到异常学生/).isVisible());
+  assert.equal(await roster.getByRole('row').count(),4);
+  assert.equal(await roster.locator('input:checked').count(),0);
+  assert.equal(await roster.locator('td strong').count(),0);
   await open('8、9题');
   await modal.getByText('原卷切题（2 段）').waitFor();
   assert.equal(await modal.locator('.collective-reviewed-paper-image').count(),2);
