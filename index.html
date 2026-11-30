@@ -6538,26 +6538,32 @@ function showCollectiveHeatmapCellDetail(questionIndex, rowIndex) {
     if (!qm || !rowInfo || !cell) return;
 
     var anomalyRows = new Set((qm.individualEntry && qm.individualEntry.affected || []).map(function(x) { return x.row; }));
-    var lowRows = new Set(qm.q.students.filter(function(x) { return x.rate < model.threshold; }).map(function(x) { return x.row; }));
-    var baselineInfo = buildCollectiveStudentBaselines(model.questions.map(function(x){ return x.q; }));
-
-    var abnormalStudents;
-    var abnormalType;
-    if (rowIndex === 0 && qm.commonEntry) {
-        abnormalStudents = cell.qStudents.filter(function(x){ return lowRows.has(x.row); });
-        abnormalType = '低于阈值';
-    } else {
-        abnormalStudents = cell.qStudents.filter(function(x){ return anomalyRows.has(x.row); });
-        abnormalType = '个性异常';
-    }
-    abnormalStudents.sort(function(a,b){ return a.rate - b.rate; });
-
-    var title = qm.label + ' · ' + rowInfo.label + ' · 异常学生';
+    var questionStudents = new Map(cell.qStudents.map(function(x) { return [x.row, x]; }));
+    var baselineInfo = buildCollectiveStudentBaselines(model.questions.map(function(x) { return x.q; }));
+    var students = rowInfo.rows.map(function(row) {
+        return {
+            row: row,
+            name: String(row[model.fd.nameField] || ''),
+            className: String(row[model.fd.classField] || ''),
+            question: questionStudents.get(row),
+            abnormal: anomalyRows.has(row)
+        };
+    });
+    students.sort(function(a, b) {
+        return Number(b.abnormal) - Number(a.abnormal)
+            || (a.question?.rate ?? Infinity) - (b.question?.rate ?? Infinity);
+    });
+    var abnormalCount = students.filter(function(x) { return x.abnormal; }).length;
+    var title = qm.label + ' · ' + rowInfo.label + ' · 学生名单';
     var html = '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">'
         + '<span style="font-size:12px;color:#475569;">平均得分率 <b style="font-size:16px;color:#0f172a;">' + (cell.avgRate == null ? '-' : Math.round(cell.avgRate*100) + '%') + '</b></span>'
-        + '<span style="font-size:12px;color:#475569;">' + escapeHtml(abnormalType) + ' <b style="font-size:16px;color:#b91c1c;">' + abnormalStudents.length + ' / ' + cell.qStudents.length + '</b></span>'
+        + '<span style="font-size:12px;color:#475569;">个性异常 <b style="font-size:16px;color:#b91c1c;">' + abnormalCount + ' / ' + students.length + '</b></span>'
         + '</div>';
 
+    if (rowIndex === 0 && qm.commonEntry) {
+        var lowCount = cell.qStudents.filter(function(x) { return x.rate < model.threshold; }).length;
+        html += '<div style="margin-bottom:9px;font-size:12px;color:#475569;">低于阈值 ' + lowCount + ' / ' + cell.qStudents.length + '（有有效得分）</div>';
+    }
     if (qm.commonEntry) {
         html += '<div style="margin-bottom:9px;padding:7px 9px;border-radius:7px;background:#fff1f2;color:#9f1239;font-size:12px;font-weight:700;">该题全班平均得分率低于当前阈值，属于共性异常。</div>';
     }
@@ -6575,20 +6581,29 @@ function showCollectiveHeatmapCellDetail(questionIndex, rowIndex) {
         void showCollectiveReviewedPaper(host, {batchId:model.batchId,subjectName:model.subjectName,itemName:itemName});
     }
 
-    if (!abnormalStudents.length) {
-        html += '<div class="diagnosis-empty" style="padding:24px 12px;">当前群体在这道题上没有识别到异常学生。</div>';
+    if (!students.length) {
+        html += '<div class="diagnosis-empty" style="padding:24px 12px;">当前组没有学生。</div>';
         openDetail();
         return;
     }
 
-    html += '<div style="overflow:auto;max-height:520px;"><table class="diagnosis-detail-table"><thead><tr><th>#</th><th>姓名</th><th>班级</th><th>本题得分率</th><th>其余题均值</th><th>偏离</th></tr></thead><tbody>';
-    abnormalStudents.forEach(function(x, i) {
-        var personal = getCollectiveStudentBaselineExcludingItem(baselineInfo.stats, x);
-        var gap = personal == null ? null : Math.max(0, personal - x.rate);
-        html += '<tr><td class="diag-num">' + (i+1) + '</td><td>' + escapeHtml(x.name || '') + '</td><td>' + escapeHtml(x.className || '') + '</td>'
-            + '<td class="diag-num">' + Math.round(x.rate*100) + '%</td>'
-            + '<td class="diag-num">' + (personal == null ? '-' : Math.round(personal*100) + '%') + '</td>'
-            + '<td class="diag-num" style="color:#b91c1c;font-weight:700;">' + (gap == null ? '-' : '-' + Math.round(gap*100) + '个百分点') + '</td></tr>';
+    html += '<div style="margin-bottom:10px;font-size:12px;">默认勾选个性异常学生，可调整</div>';
+    html += '<div style="overflow:auto;max-height:520px;"><table class="diagnosis-detail-table"><thead><tr><th>选择</th><th>#</th><th>姓名</th><th>班级</th><th>本题得分率</th><th>其余题均值</th><th>偏离</th></tr></thead><tbody>';
+    students.forEach(function(x, i) {
+        var rate = x.question?.rate ?? null;
+        var personal = x.question
+            ? getCollectiveStudentBaselineExcludingItem(baselineInfo.stats, x.question)
+            : baselineInfo.averages.get(x.row) ?? null;
+        var gap = rate == null || personal == null ? null : Math.round((rate - personal) * 100);
+        var name = escapeHtml(x.name);
+        var selection = '<input type="checkbox"' + (x.abnormal ? ' checked' : '')
+            + ' aria-label="' + escapeHtml('选择' + x.name + (x.className ? '（' + x.className + '）' : '')) + '">';
+        html += '<tr><td>' + selection + '</td><td class="diag-num">' + (i+1) + '</td><td>'
+            + (x.abnormal ? '<strong style="color:#b91c1c;">' + name + '</strong>' : name)
+            + '</td><td>' + escapeHtml(x.className) + '</td>'
+            + '<td class="diag-num">' + (rate == null ? '—' : Math.round(rate*100) + '%') + '</td>'
+            + '<td class="diag-num">' + (personal == null ? '—' : Math.round(personal*100) + '%') + '</td>'
+            + '<td class="diag-num">' + (gap == null ? '—' : (gap > 0 ? '+' : '') + gap + '个百分点') + '</td></tr>';
     });
     html += '</tbody></table></div>';
     openDetail();
