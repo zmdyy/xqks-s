@@ -185,15 +185,17 @@ function withoutWorkspace(){
  url.searchParams.delete('workspace');
  return url.href;
 }
-function openRemove(workspace,current){
+function openRemove(workspace,current,confirmed=false){
  const back=()=>openPicker({manage:true});
- const panel=openDialog('移除工作区');
+ const panel=openDialog(confirmed?'再次确认移除工作区':'移除工作区');
  const status=el('p','workspace-lock-note');
  status.setAttribute('role','status');
  const description='移除“'+workspace.name+'”会永久删除这个工作区里的成绩、试卷、复核和座位记录。';
- panel.append(el('p','',description+(current?' 完成后会退出当前工作区。':'')),status);
+ panel.append(el('p','',description+(current?' 完成后会退出当前工作区。':'')
+  +(confirmed?' 永久移除后，无法在此撤销。':'')),status);
  const cancel=button('取消',back);
- const remove=button('确认移除',async()=>{
+ const remove=button(confirmed?'永久移除':'继续',async()=>{
+  if(!confirmed){openRemove(workspace,current,true);return;}
   cancel.disabled=remove.disabled=true;
   panel.oncancel=event=>event.preventDefault();
   status.textContent='正在移除…';
@@ -206,7 +208,7 @@ function openRemove(workspace,current){
    panel.oncancel=event=>{event.preventDefault();back();};
    cancel.disabled=remove.disabled=false;
   }
- },'workspace-remove');
+ },confirmed?'workspace-remove':'primary');
  panel.oncancel=event=>{event.preventDefault();back();};
  footer(panel,cancel,remove);
  cancel.focus();

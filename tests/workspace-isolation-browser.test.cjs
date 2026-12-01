@@ -2,6 +2,11 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..');
+
+async function confirmRemoval(page){
+ await page.getByRole('dialog',{name:'移除工作区',exact:true}).getByRole('button',{name:'继续',exact:true}).click();
+ await page.getByRole('dialog',{name:'再次确认移除工作区',exact:true}).getByRole('button',{name:'永久移除',exact:true}).click();
+}
 (async()=>{
  const server=http.createServer((req,res)=>{const file=path.resolve(root,'.'+(req.url.split('?')[0]==='/'?'/index.html':req.url.split('?')[0]));if(!file.startsWith(root+path.sep)||!fs.existsSync(file)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8');res.end(fs.readFileSync(file));});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
@@ -88,16 +93,25 @@ const root=path.resolve(__dirname,'..');
   };
   await manage();
   await remove('保留工作区');
-  await active.getByRole('button',{name:'确认移除'}).click();
+  await confirmRemoval(active);
   await active.getByRole('status').filter({hasText:'另一标签页'}).waitFor();
   assert.deepEqual(await ids(inUse),['removal-other']);
   await active.getByRole('button',{name:'取消',exact:true}).click();
   await remove('待移除工作区');
-  await active.getByRole('button',{name:'取消',exact:true}).click();
+  const firstRemovalDialog=active.getByRole('dialog',{name:'移除工作区',exact:true});
+  assert.equal(await firstRemovalDialog.getByRole('button',{name:'永久移除',exact:true}).count(),0);
+  await firstRemovalDialog.getByRole('button',{name:'取消',exact:true}).click();
+  await remove('待移除工作区');
+  await firstRemovalDialog.getByRole('button',{name:'继续',exact:true}).click();
+  const secondRemovalDialog=active.getByRole('dialog',{name:'再次确认移除工作区',exact:true});
+  await secondRemovalDialog.getByRole('button',{name:'永久移除',exact:true}).waitFor();
+  assert.deepEqual(await ids(active),['removal-current']);
+  assert.ok(await active.evaluate(()=>AppCore.workspaces.get('removal-current')));
+  await secondRemovalDialog.getByRole('button',{name:'取消',exact:true}).click();
   assert.deepEqual(await ids(active),['removal-current']);
   await inUse.close();
   await remove('待移除工作区');
-  await Promise.all([active.waitForURL(otherUrl.href),active.getByRole('button',{name:'确认移除'}).click()]);
+  await Promise.all([active.waitForURL(otherUrl.href),confirmRemoval(active)]);
   await active.locator('#workspacePicker').waitFor();
   assert.deepEqual(await ids(active),['removal-other']);
   assert.deepEqual(await active.evaluate(async()=>{
@@ -112,13 +126,13 @@ const root=path.resolve(__dirname,'..');
   assert.equal(new URL(active.url()).searchParams.get('workspace'),'removal-other');
   await manage();
   await remove('保留工作区');
-  await Promise.all([active.waitForURL(url=>url.searchParams.get('workspace')==='default-workspace'),active.getByRole('button',{name:'确认移除'}).click()]);
+  await Promise.all([active.waitForURL(url=>url.searchParams.get('workspace')==='default-workspace'),confirmRemoval(active)]);
   await active.locator('#workspacePicker').waitFor();
   assert.equal(await active.locator('#workspacePicker').innerText(),'我的工作区');
   assert.deepEqual(await ids(active),[]);
   await manage();
   await remove('我的工作区');
-  await Promise.all([active.waitForURL(url=>url.searchParams.get('workspace')?.startsWith('ws_')),active.getByRole('button',{name:'确认移除'}).click()]);
+  await Promise.all([active.waitForURL(url=>url.searchParams.get('workspace')?.startsWith('ws_')),confirmRemoval(active)]);
   await active.locator('#workspacePicker').waitFor();
   assert.equal(await active.locator('#workspacePicker').innerText(),'我的工作区');
   assert.deepEqual(await ids(active),[]);
