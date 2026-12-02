@@ -99,16 +99,23 @@ function showDialog(student, subjects, preferredSubject, students, headers) {
     const name = student.name || getStudentDisplayName(student);
     const identity = [name,student.class].filter(Boolean).join(' · ');
     const exam = DataPool.getCurrentBatch()?.label || $('newBatchName')?.value.trim() || '当前考试';
-    $('personalItemTitle').textContent = identity;
+    const dialogTitle = $('personalItemTitle');
+    dialogTitle.textContent = identity;
+    const fullMarks = expandSubjectFullMarks(getSubjectFullMarksFromInputs(), students);
     $('personalItemExam').textContent = exam+' · 本次考试小题对比';
     choices.replaceChildren();
     content.replaceChildren();
     const select = subject => {
+        const rawScore = student.subjects?.[subject]?.score;
+        const score = hasMeaningfulValue(rawScore) ? collectiveScoreNumber(rawScore) : null;
+        const max = Object.hasOwn(fullMarks, subject) ? fullMarks[subject] : null;
+        const subjectScore = subject+' '+(score ?? '—')+' / '+(max ?? '—');
+        dialogTitle.textContent = identity+' · '+subjectScore;
         for (const button of choices.children) button.setAttribute('aria-pressed',String(button.textContent === subject));
         const items = collectSubjectItems(student, students, headers, subject);
         const section = document.createElement('section');
         section.dataset.reportListImage = 'personal-items';
-        section.dataset.reportImageCaption = [name,student.class,exam,subject].filter(Boolean).join(' · ');
+        section.dataset.reportImageCaption = [name,student.class,exam,subjectScore].filter(Boolean).join(' · ');
         const title = escapeHtml(subject)+'小题得分对比';
         section.innerHTML = renderReportListImageHeading(title,{heading:'h3'})+
             '<div class="scroll-container"><table class="sr-table"><thead><tr><th scope="col">题号 / 模块</th><th scope="col">得分 / 满分</th><th scope="col">学生作答</th><th scope="col">正确答案</th><th scope="col">个人得分率</th><th scope="col">全体得分率</th><th scope="col">与全体差值</th></tr></thead><tbody>'+
