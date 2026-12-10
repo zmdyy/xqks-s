@@ -307,6 +307,7 @@
         .sr-title p { color:#64748b; font-size:13px; margin:0; }
         .sr-meta { min-width:220px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px; font-size:12px; line-height:1.8; }
         .sr-kpis { display:grid; grid-template-columns:repeat(4,minmax(120px,1fr)); gap:10px; margin:14px 0 18px; }
+        .student-readable-report .sr-kpis { grid-template-columns:repeat(auto-fit, minmax(min(100%, 120px), 1fr)); }
         .sr-kpi { border-radius:12px; padding:12px; background:linear-gradient(135deg,#f8fafc,#eef2ff); border:1px solid #dbeafe; }
         .sr-kpi-label { font-size:12px; color:#64748b; margin-bottom:4px; }
         .sr-kpi-value { font-size:20px; font-weight:800; color:#1e3a5f; }
@@ -621,6 +622,7 @@
         .class-top-ten-rank, .class-top-ten-score { font-variant-numeric:tabular-nums; font-weight:600; color:var(--primary); }
         .class-top-ten-rank { min-width:2ch; }
         .class-top-ten-score { margin-left:auto; }
+        .class-top-ten-grade, .ranking-total-grade { color:#245a85; font-size:12px; font-weight:700; }
         .class-top-ten-class { color:var(--text-secondary); font-size:11px; }
         .sr-class-progress-scroll { margin-top:8px; max-height:none; }
         .sr-class-progress-table th, .sr-class-progress-table td { min-width:132px; }
@@ -1054,3 +1056,4 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .personal-item-wrong-option { background:#fee2e2; color:#b91c1c; border-radius:4px; padding:2px 5px; font-weight:700; }
 
 #rankingTableOutput .rank-display, #rankingTableOutput .score-display { display:block; }
+#rankingTableOutput td:nth-child(2) .score-display { white-space:nowrap; }

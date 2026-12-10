@@ -828,11 +828,19 @@ function rankClassDiffScores(students, getScore) {
 
 function getClassDiffTopTenSubjects(students, headers, includeRankOnly = false) {
     const score = (student, subject) => AppCore.number(student.subjects?.[subject]?.score);
+    const makeColumn = (label, keys) => {
+        const scoredSubject = student => keys.find(subject => Number.isFinite(score(student, subject)));
+        return {
+            label,
+            keys,
+            score: student => score(student, scoredSubject(student)),
+            grade: student => getScoreGrade(student.subjects?.[scoredSubject(student)]?.grade)
+        };
+    };
     const names = getMergedSubjectNames(students, headers).filter(name => students.some(student =>
         Number.isFinite(score(student, name)) || (includeRankOnly && hasMeaningfulRank(student.subjects?.[name]?.gradeRank))));
 
-    const total = names.find(name => name === '总分')
-        || names.find(name => /^(总分|总成绩|(考试|全科|综合|学科|文化课?|年级|原始|折算|赋分)总分)/.test(name));
+    const total = findTotalScoreSubject(names);
     const englishParts = name => /^(英语(笔试|听说|听力|口语)|听说|听力|口语)$/.test(name);
     const englishTotals = names.filter(name => /^英语(合并|总分|合)$/.test(name));
     if (names.includes('英语') && (!names.some(englishParts) || names.includes('英语笔试')
@@ -840,23 +848,17 @@ function getClassDiffTopTenSubjects(students, headers, includeRankOnly = false) 
         englishTotals.push('英语');
     }
 
-    const columns = [{ label: '总分', keys:total ? [total] : [], score: student => total ? score(student, total) : '' }];
+    const columns = [makeColumn('总分', total ? [total] : [])];
     let englishShown = false;
     for (const name of names) {
         if (name === total) continue;
         if (englishTotals.length && (name === '英语' || englishTotals.includes(name) || englishParts(name))) {
             if (!englishShown) {
-                columns.push({ label: '英语', keys:englishTotals, score: student => {
-                    for (const subject of englishTotals) {
-                        const value = score(student, subject);
-                        if (Number.isFinite(value)) return value;
-                    }
-                    return '';
-                }});
+                columns.push(makeColumn('英语', englishTotals));
                 englishShown = true;
             }
         } else {
-            columns.push({ label: name, keys:[name], score: student => score(student, name) });
+            columns.push(makeColumn(name, [name]));
         }
     }
     return columns;
@@ -882,8 +884,12 @@ function renderClassDiffTopTen() {
         ? combinedStudentData.filter(student => AppCore.classKey(student.class) === classSelect.value)
         : combinedStudentData;
     const columns = getClassDiffTopTenSubjects(combinedStudentData, allSubjectHeaders)
-        .map(column => ({ label: column.label, entries: rankClassDiffScores(students, column.score)
-            .filter(entry => entry.rank <= 10) }));
+        .map(column => ({
+            label: column.label,
+            entries: rankClassDiffScores(students, column.score)
+                .filter(entry => entry.rank <= 10)
+                .map(entry => ({ ...entry, grade: column.grade(entry.student) }))
+        }));
     const table = document.getElementById('classDiffTopTenTable');
     const rowCount = renderClassTopTenTable(table, columns, !classSelect.value && classes.size > 0);
     const totalNote = rowCount && !columns[0].entries.length ? ' · 暂无总分成绩' : '';
@@ -906,13 +912,16 @@ function renderClassTopTenTable(table, columns, showClass = false) {
             const classLabel = showClass
                 ? `<span class="class-top-ten-detail class-top-ten-class">${escapeHtml(normalizeClassName(entry.student.class))}</span>`
                 : '';
+            const gradeLabel = entry.grade
+                ? `<span class="class-top-ten-detail class-top-ten-grade" title="等级">${escapeHtml(entry.grade)}</span>`
+                : '';
             const gradeTop = entry.gradeRank > 0 && entry.gradeRank <= 10;
             const nameClass = gradeTop ? 'class-top-ten-name class-top-ten-grade-top' : 'class-top-ten-name';
             const rankTitle = gradeTop ? ` title="年级第 ${entry.gradeRank} 名"` : '';
             return `<td><div class="class-top-ten-entry">
                 <span class="class-top-ten-detail class-top-ten-rank">${entry.rank}</span>
                 <span class="${nameClass}"${rankTitle}>${escapeHtml(entry.student.name)}</span>
-                ${tieLabel}${classLabel}
+                ${tieLabel}${classLabel}${gradeLabel}
                 <span class="class-top-ten-detail class-top-ten-score">${entry.score}</span>
             </div></td>`;
         });
@@ -940,6 +949,7 @@ function buildClassDiffTopTenExportSvg(table, caption) {
         name: { size:14, weight:600, color:'#1a1a2e' },
         rank: { size:13, weight:600, color:'#193a56' },
         class: { size:11, weight:400, color:'#53677c' },
+        grade: { size:12, weight:700, color:'#245a85' },
         score: { size:13, weight:600, color:'#193a56' },
         tie: { size:11, weight:400, color:'#53677c' }
     };
@@ -954,7 +964,7 @@ function buildClassDiffTopTenExportSvg(table, caption) {
     }
 
     const detailed = table.classList.contains('show-details');
-    const fields = detailed ? ['rank','name','class','score'] : ['name','tie'];
+    const fields = detailed ? ['rank','name','class','grade','score'] : ['name','tie'];
     const headers = Array.from(table.tHead.rows[0].cells, cell => ({
         label:cell.textContent.trim(),
         background:getComputedStyle(cell).backgroundColor

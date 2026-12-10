@@ -9,7 +9,7 @@
     <link rel="preload" href="seating.js?v=report-image-actions" as="script">
     <link rel="preload" href="seating-data.js" as="script">
     <link rel="preload" href="seating-engine.js" as="script">
-    <link rel="stylesheet" href="app.css?v=personal-item-detail">
+    <link rel="stylesheet" href="app.css?v=score-grades">
     <script src="app-core.js?v=workspace-removal"></script>
     <script src="workspace-manager.js?v=workspace-removal-confirmation"></script>
     <script src="echarts.min.js"></script>
@@ -1155,9 +1155,9 @@
     </div>
 </div>
 
-<script src="reports.js?v=personal-item-detail"></script>
+<script src="reports.js?v=score-grades"></script>
 <script src="personal-item-detail.js?v=subject-score"></script>
-<script src="class-comparison.js?v=grade-chart-subject-label"></script>
+<script src="class-comparison.js?v=score-grades"></script>
 <script src="seating-data.js"></script>
 <script src="seating-engine.js"></script>
 <script src="seating.js?v=report-image-actions"></script>
@@ -4262,10 +4262,18 @@ function getGradedSubjectNames(data, hds) {
     return getMergedSubjectNames(data, hds).filter(function(name) { return subjectHasGradeData(data, name); });
 }
 function getRankValue(sd, rt) { if (!sd) return null; let raw; if (rt==='校名') raw = sd.schoolRank; else if (rt==='班名') raw = sd.classRank; else raw = sd.gradeRank; const p = parseInt(raw, 10); return isNaN(p) ? null : p; }
+function findTotalScoreSubject(names) {
+    const compact = name => name.replace(/\s/g, '');
+    return names.find(name => compact(name) === '总分')
+        || names.find(name => /^(总分|总成绩|(考试|全科|综合|学科|文化课?|年级|原始|折算|赋分|校|区|市)总分)/.test(compact(name)))
+        || '';
+}
 function getTotalSubjectName(hds, data) {
-    var names = getMergedSubjectNames(data || [], hds || []);
-    var t = names.find(function(name) { return name && name.replace(/\s/g,'').includes('总分'); });
-    return t || '';
+    return findTotalScoreSubject(getMergedSubjectNames(data, hds));
+}
+function getScoreGrade(value) {
+    const grade = AppCore.grade(value).replace(/等级$/, '');
+    return AppCore.hasValue(grade) && grade !== 'N/A' ? grade : '';
 }
 function applyFallbackGradeRanks(data, hds) { const tn = getTotalSubjectName(hds, data); if (!tn) return; applyScoreRankingForSubject(data, tn, 'gradeRank'); }
 function calculateFallbackRanks(data, hds) {
@@ -4379,7 +4387,8 @@ function displayPersonalResults() {
         rankingTableOutput.innerHTML = '<div class="no-data">当前批次没有可分析的科目数据</div>';
         return;
     }
-    let anchorSubjName = getTotalSubjectName(allSubjectHeaders, combinedStudentData);
+    const totalSubjectName = findTotalScoreSubject(analysisSubjectNames);
+    let anchorSubjName = totalSubjectName;
     if (!anchorSubjName) {
         const scoredNames = getScoredSubjectNames(combinedStudentData, allSubjectHeaders);
         anchorSubjName = scoredNames.length ? scoredNames[0] : '';
@@ -4435,7 +4444,9 @@ function displayPersonalResults() {
         const {student, subjectData} = entry;
         const name = escapeHtml(getStudentDisplayName(student));
         const score = escapeHtml(pickDataValue(subjectData.score, null, empty));
-        const contents = `<span class="rank-display">${name}</span><span class="score-display">${score}</span>`;
+        const grade = subject === totalSubjectName ? getScoreGrade(subjectData.grade) : '';
+        const gradeLabel = grade ? `<span class="ranking-total-grade" title="总分等级">${escapeHtml(grade)}</span> ` : '';
+        const contents = `<span class="rank-display">${name}</span><span class="score-display">${gradeLabel}${score}</span>`;
         return itemDetails?.cell(student, subject, contents) ?? contents;
     };
     let html = `<div class="info-section">${isSearching ? `<strong>检索模式：</strong> 正在显示学生 <strong>${escapeHtml(searchName)}</strong> 在总榜排名 ${anchorRank} 周围的上下文（第 ${startRank} 至 ${endRank} 名）。` : `<strong>排名模式：</strong> 显示第 ${startRank} 至 ${endRank} 名。`}</div><table><thead><tr><th>序号</th><th style="background:#2980b9;">姓名/${anchorSubjName||'总分'}</th><th>行政班级</th><th>科类/类型</th>`;

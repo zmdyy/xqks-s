@@ -476,6 +476,8 @@ function renderStudentReadableReport(studentName, thresholdVal) {
     if (!output || !content) return false;
     var totalName = getTotalSubjectName(allSubjectHeaders, combinedStudentData);
     var total = totalName && data.subjects[totalName] ? data.subjects[totalName] : null;
+    var currentStudentEntry = findStudentByNameOrDisplay(combinedStudentData, studentName);
+    var totalGrade = getScoreGrade(currentStudentEntry?.subjects?.[totalName]?.grade);
     var subjectFullMarks = data.subjectFullMarks || {};
     var subjects = Object.keys(data.subjects || {}).filter(function(sn) { return sn !== totalName; }).map(function(sn) {
         var sd = data.subjects[sn] || {};
@@ -506,6 +508,7 @@ function renderStudentReadableReport(studentName, thresholdVal) {
     html.push('<div class="sr-cover"><div class="sr-title"><h2>' + escapeHtml(reportTitle) + '</h2><p>基于当前成绩、小题得分和已保存批次趋势生成，可通过浏览器打印导出 PDF。</p></div>');
     html.push('<div class="sr-meta"><div><b>班级：</b>' + escapeHtml(data.class || '-') + '</div><div><b>批次：</b>' + escapeHtml(batch ? batch.label : '当前批次') + '</div><div><b>薄弱阈值：</b>' + escapeHtml(String(data.weakScoreRateThreshold || thresholdVal || 0.6)) + '</div><div><b>生成时间：</b>' + new Date().toLocaleString() + '</div></div></div>');
     html.push('<div class="sr-kpis">');
+    html.push('<div class="sr-kpi"><div class="sr-kpi-label">总分等级</div><div class="sr-kpi-value">' + escapeHtml(totalGrade || '—') + '</div></div>');
     html.push('<div class="sr-kpi"><div class="sr-kpi-label">总分</div><div class="sr-kpi-value">' + escapeHtml(total && hasDataValue(total.score) ? String(total.score) : '-') + '</div></div>');
     html.push('<div class="sr-kpi"><div class="sr-kpi-label">年级/校排名</div><div class="sr-kpi-value">' + escapeHtml(String(totalRank)) + '</div></div>');
     html.push('<div class="sr-kpi"><div class="sr-kpi-label">薄弱小题</div><div class="sr-kpi-value">' + weakItems.length + '</div></div>');
@@ -524,7 +527,6 @@ function renderStudentReadableReport(studentName, thresholdVal) {
 
     html.push('<h4 style="margin:12px 0 4px;color:#1e3a5f;">各科结构明细</h4>');
     html.push('<table class="sr-table"><thead><tr><th>科目</th><th>得分</th><th>满分参考</th><th>得分率</th><th>等级</th><th>年级/校排名</th><th>薄弱数</th><th>状态</th></tr></thead><tbody>');
-    var currentStudentEntry = findStudentByNameOrDisplay(combinedStudentData, studentName);
     var structuralPriorities = computeSubjectStructuralPriorities(currentStudentEntry, combinedStudentData, subjects, totalName);
     var savedBatchCount = DataPool && DataPool.batches ? DataPool.batches.length : 0;
     var showRankPrediction = canShowRankPrediction(savedBatchCount, combinedStudentData.length);

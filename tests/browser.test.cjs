@@ -93,6 +93,10 @@ const merges = [{s:{r:0,c:2},e:{r:0,c:3}},{s:{r:0,c:4},e:{r:0,c:5}}];
         assert.deepEqual(await page.locator('#tab-personal .controls label').allTextContents(), ['学生姓名：','排名范围：','排名类型：']);
         assert.deepEqual(await page.locator('#rankType option').allTextContents(), ['级名','校名','班名']);
         assert.equal(await page.locator('#personalClassFilter').count(), 0);
+        const personalRanking = page.locator('#rankingTableOutput table');
+        assert.equal(await personalRanking.locator('th').nth(1).textContent(), '姓名/总分');
+        assert.deepEqual(await personalRanking.locator('tbody td:nth-child(2) .ranking-total-grade').allTextContents(), ['A','B','B','C','C']);
+        assert.equal(await personalRanking.locator('tbody td:nth-child(n+5) .ranking-total-grade').count(), 0);
         await page.click('[data-tab="tab-trend"]');
         const trendGaps = await page.evaluate(() => {
             const saved = DataPool.batches;
@@ -166,6 +170,9 @@ const merges = [{s:{r:0,c:2},e:{r:0,c:3}},{s:{r:0,c:4},e:{r:0,c:5}}];
         await page.fill('#smartNameSearch','赵六');
         await page.locator('#smartNameSuggest .student-suggest-item[data-display-name="赵六"]').click();
         await page.click('#smartIndividualBtn');
+        const diagnosis = page.locator('#studentReadableReportContent .sr-kpis');
+        assert.deepEqual((await diagnosis.locator('.sr-kpi-label').allTextContents()).slice(0,2), ['总分等级','总分']);
+        assert.deepEqual((await diagnosis.locator('.sr-kpi-value').allTextContents()).slice(0,2), ['C','60']);
         const weakColors = await page.locator('#studentReportWeakCompareChart').evaluate(el => {
             const option = echarts.getInstanceByDom(el).getOption();
             const zero = option.series[0].data.find(entry => entry.value === 0);
@@ -482,9 +489,12 @@ const merges = [{s:{r:0,c:2},e:{r:0,c:3}},{s:{r:0,c:4},e:{r:0,c:5}}];
                 name: index === 4 || index === 5 ? '同名学生' : '学生' + index,
                 class: index % 2 ? '802' : '801',
                 subjects: {
-                    '英语总分': {score: 83 - index}, '英语笔试': {score: 60 - index}, '听说': {score: 23},
-                    '总分': {score: 612 - index}, '数学': {score, classRank: 50, gradeRank: 50},
-                    '物理': {score: index === 0 ? 0 : '缺考'}
+                    '英语总分': {score: index ? 83 - index : '', grade: 'A'},
+                    '英语合并': {score: index ? '' : 83, grade: 'C+'},
+                    '英语笔试': {score: 60 - index}, '听说': {score: 23},
+                    '总分': {score: 612 - index, grade: index === 0 ? 'Ａ＋' : 'B'},
+                    '数学': {score, grade: index === 0 ? 'B+' : '', classRank: 50, gradeRank: 50},
+                    '物理': {score: index === 0 ? 0 : '缺考', grade: index === 0 ? 'C' : ''}
                 }
             }));
             const headers = Object.keys(students[0].subjects).map(name => ({name}));
@@ -549,12 +559,13 @@ const merges = [{s:{r:0,c:2},e:{r:0,c:3}},{s:{r:0,c:4},e:{r:0,c:5}}];
         assert.equal(compactImage.bytes.readUInt32BE(20), compactSvg.height);
         assert.ok(compactSvg.texts.some(([text, y]) => text === '学生10' && y > 180), 'full cutoff tie must be in the image');
         assert.ok(compactSvg.texts.some(([text]) => text === '并列第 10'));
-        assert.ok(!compactSvg.texts.some(([text]) => ['612','01班','02班'].includes(text)));
+        assert.ok(!compactSvg.texts.some(([text]) => ['612','01班','02班','A+','C+'].includes(text)));
         await details.click();
         assert.equal(await details.getAttribute('aria-pressed'), 'true');
         assert.deepEqual(await mathNames.allTextContents(), namesBeforeDetails);
         assert.equal(await top.locator('.class-top-ten-tie:visible').count(), 0);
         assert.equal(await top.locator('tbody td:first-child .class-top-ten-score').first().textContent(), '612');
+        assert.deepEqual(await top.locator('tbody tr:first-child .class-top-ten-grade:visible').allTextContents(), ['A+','C+','B+','C']);
         assert.deepEqual(await getRanks(3), ['1','2','3','4','5','5','7','8','9','10','10']);
         assert.equal(await top.locator('tbody td:nth-child(4) .class-top-ten-score').textContent(), '0');
         assert.deepEqual(await top.locator('tbody td:nth-child(3) .class-top-ten-class').allTextContents(),
@@ -580,6 +591,7 @@ const merges = [{s:{r:0,c:2},e:{r:0,c:3}},{s:{r:0,c:4},e:{r:0,c:5}}];
         assert.equal(detailedImage.bytes.readUInt32BE(16), detailedSvg.viewBox[2] * 4);
         assert.equal(detailedImage.bytes.readUInt32BE(20), detailedSvg.viewBox[3] * 4);
         assert.ok(detailedSvg.texts.some(([text]) => text === '611'));
+        assert.ok(detailedSvg.texts.some(([text]) => text === 'B'));
         assert.ok(!detailedSvg.texts.some(([text]) => ['612','学生0','并列第 10'].includes(text)));
         await top.evaluate(table => {
             const body = table.tBodies[0];
